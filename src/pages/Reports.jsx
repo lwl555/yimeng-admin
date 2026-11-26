@@ -16,7 +16,7 @@ export default function Reports() {
     setLoading(true)
     try {
       const { data } = await supabase
-        .from('run_reports')
+        .from('ym_run_reports')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(200)

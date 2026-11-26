@@ -50,7 +50,7 @@ export default function Pricing() {
 
   useEffect(() => {
     ;(async () => {
-      const { data } = await supabase.from('plans').select('*').eq('active', true)
+      const { data } = await supabase.from('ym_plans').select('*').eq('active', true)
       if (data && data.length) {
         setPlans(
           data.map((p) => ({
@@ -69,7 +69,7 @@ export default function Pricing() {
     setOrderNo('')
     const { data: { user } } = await supabase.auth.getUser()
     const orderId = 'YM' + Date.now() + Math.floor(Math.random() * 900 + 100)
-    const { error } = await supabase.from('orders').insert({
+    const { error } = await supabase.from('ym_orders').insert({
       user_id: user.id,
       order_no: orderId,
       product_type: kind,
@@ -99,7 +99,7 @@ export default function Pricing() {
     }
 
     const { error: oErr } = await supabase
-      .from('orders')
+      .from('ym_orders')
       .update({ status: 'paid', paid_at: new Date().toISOString() })
       .eq('order_no', orderNo)
       .eq('user_id', user.id)
@@ -109,7 +109,7 @@ export default function Pricing() {
     }
 
     if (paying.kind === 'points') {
-      const { error } = await supabase.from('points_records').insert({
+      const { error } = await supabase.from('ym_points_records').insert({
         user_id: user.id,
         type: 'recharge',
         amount: paying.item.points,
@@ -123,7 +123,7 @@ export default function Pricing() {
       const expire = dayjs().add(paying.item.days || 30, 'day').toISOString()
       // profile 由注册触发器创建，这里用 update（upsert 需要 insert 策略）
       const { error: pErr } = await supabase
-        .from('profiles')
+        .from('ym_profiles')
         .update({ vip_level: paying.item.id, vip_expire_at: expire })
         .eq('id', user.id)
       if (pErr) {
@@ -131,7 +131,7 @@ export default function Pricing() {
         return
       }
       if (paying.item.points) {
-        await supabase.from('points_records').insert({
+        await supabase.from('ym_points_records').insert({
           user_id: user.id,
           type: 'gift',
           amount: paying.item.points,

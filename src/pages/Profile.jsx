@@ -16,14 +16,14 @@ export default function Profile() {
       if (!user) return
       setUser(user)
       const { data: p } = await supabase
-        .from('profiles')
+        .from('ym_profiles')
         .select('*')
         .eq('id', user.id)
         .maybeSingle()
       setProfile(p)
 
       const { data: pr } = await supabase
-        .from('points_records')
+        .from('ym_points_records')
         .select('type, amount')
         .eq('user_id', user.id)
       const bal = (pr || []).reduce((s, r) => {

@@ -15,7 +15,7 @@ export default function CozeWorkflow() {
     setLoading(true)
     try {
       const { data } = await supabase
-        .from('coze_workflows')
+        .from('ym_coze_workflows')
         .select('*')
         .order('created_at', { ascending: false })
       setRows(data || [])
@@ -43,7 +43,7 @@ export default function CozeWorkflow() {
       return
     }
     const { error } = await supabase
-      .from('coze_workflows')
+      .from('ym_coze_workflows')
       .insert({ ...v, user_id: user.id })
     if (error) return message.error(error.message)
     message.success('已添加')
@@ -58,7 +58,7 @@ export default function CozeWorkflow() {
       message.warning('登录已过期，请重新登录')
       return
     }
-    const { error } = await supabase.from('coze_workflows').delete().eq('id', row.id)
+    const { error } = await supabase.from('ym_coze_workflows').delete().eq('id', row.id)
     if (error) return message.error('删除失败：' + error.message)
     message.success('已删除')
     load()

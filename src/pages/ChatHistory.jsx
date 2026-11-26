@@ -15,7 +15,7 @@ export default function ChatHistory() {
     setLoading(true)
     try {
       const { data, error } = await supabase
-        .from('chat_sessions')
+        .from('ym_chat_sessions')
         .select('*')
         .order('created_at', { ascending: false })
       if (error) message.error(error.message)
@@ -34,7 +34,7 @@ export default function ChatHistory() {
   const open = async (row) => {
     setDetail(row)
     const { data } = await supabase
-      .from('chat_messages')
+      .from('ym_chat_messages')
       .select('*')
       .eq('session_id', row.id)
       .order('created_at', { ascending: true })

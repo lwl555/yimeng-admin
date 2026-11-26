@@ -12,7 +12,7 @@ export default function Knowledge() {
     setLoading(true)
     try {
       const { data } = await supabase
-        .from('knowledge_files')
+        .from('ym_knowledge_files')
         .select('*')
         .order('created_at', { ascending: false })
       setFiles(data || [])
@@ -41,7 +41,7 @@ export default function Knowledge() {
       message.error('上传失败：' + upErr.message)
       return Upload.LIST_IGNORE
     }
-    const { error } = await supabase.from('knowledge_files').insert({
+    const { error } = await supabase.from('ym_knowledge_files').insert({
       user_id: user.id,
       name: file.name,
       path,
@@ -67,7 +67,7 @@ export default function Knowledge() {
       message.error('删除失败：' + storageErr.message)
       return
     }
-    const { error } = await supabase.from('knowledge_files').delete().eq('id', row.id)
+    const { error } = await supabase.from('ym_knowledge_files').delete().eq('id', row.id)
     if (error) {
       message.error('删除失败：' + error.message)
       return

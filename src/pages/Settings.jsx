@@ -12,7 +12,7 @@ export default function Settings() {
     ;(async () => {
       const { data: { user } } = await supabase.auth.getUser()
       const { data } = await supabase
-        .from('user_settings')
+        .from('ym_user_settings')
         .select('*')
         .eq('user_id', user.id)
         .maybeSingle()
@@ -43,7 +43,7 @@ export default function Settings() {
         return
       }
       const { error } = await supabase
-        .from('user_settings')
+        .from('ym_user_settings')
         .upsert({ ...values, user_id: user.id }, { onConflict: 'user_id' })
       if (error) message.error(error.message)
       else message.success('已保存')

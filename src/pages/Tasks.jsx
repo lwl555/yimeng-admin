@@ -31,7 +31,7 @@ export default function Tasks({ mode }) {
     setLoading(true)
     try {
       const { data, error } = await supabase
-        .from('tasks')
+        .from('ym_tasks')
         .select('*')
         .order('created_at', { ascending: false })
       if (error) message.error('加载失败：' + error.message)
@@ -74,7 +74,7 @@ export default function Tasks({ mode }) {
     }
     if (editing) {
       const { error } = await supabase
-        .from('tasks')
+        .from('ym_tasks')
         .update(values)
         .eq('id', editing.id)
         .eq('user_id', user.id)
@@ -82,7 +82,7 @@ export default function Tasks({ mode }) {
       message.success('已更新')
     } else {
       const { error } = await supabase
-        .from('tasks')
+        .from('ym_tasks')
         .insert({ ...values, user_id: user.id, status: 'idle' })
       if (error) return message.error(error.message)
       message.success('任务已创建')
@@ -99,7 +99,7 @@ export default function Tasks({ mode }) {
       return
     }
     const { error } = await supabase
-      .from('tasks')
+      .from('ym_tasks')
       .update({ status: next })
       .eq('id', row.id)
       .eq('user_id', user.id)
@@ -115,7 +115,7 @@ export default function Tasks({ mode }) {
       return
     }
     const { error } = await supabase
-      .from('tasks')
+      .from('ym_tasks')
       .delete()
       .eq('id', row.id)
       .eq('user_id', user.id)

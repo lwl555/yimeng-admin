@@ -20,7 +20,7 @@ export default function Proactive() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return
       const { data } = await supabase
-        .from('agent_settings')
+        .from('ym_agent_settings')
         .select('proactive')
         .eq('user_id', user.id)
         .maybeSingle()
@@ -46,7 +46,7 @@ export default function Proactive() {
       Object.entries(v).filter(([, x]) => x !== undefined)
     )
     const { error } = await supabase
-      .from('agent_settings')
+      .from('ym_agent_settings')
       .upsert({ user_id: user.id, proactive }, { onConflict: 'user_id' })
     setSaving(false)
     if (error) message.error(error.message)

@@ -17,7 +17,7 @@ export default function OpenPlatform() {
     setLoading(true)
     try {
       const { data } = await supabase
-        .from('api_keys')
+        .from('ym_api_keys')
         .select('*')
         .order('created_at', { ascending: false })
       setKeys(data || [])
@@ -48,7 +48,7 @@ export default function OpenPlatform() {
     const token = 'ym_' + Array.from(crypto.getRandomValues(new Uint8Array(24)))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('')
-    const { error } = await supabase.from('api_keys').insert({
+    const { error } = await supabase.from('ym_api_keys').insert({
       user_id: user.id,
       name,
       token,
@@ -67,7 +67,7 @@ export default function OpenPlatform() {
       message.warning('登录已过期，请重新登录')
       return
     }
-    const { error } = await supabase.from('api_keys').delete().eq('id', row.id)
+    const { error } = await supabase.from('ym_api_keys').delete().eq('id', row.id)
     if (error) return message.error('删除失败：' + error.message)
     message.success('已删除')
     load()

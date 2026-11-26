@@ -22,7 +22,7 @@ export default function Preferences() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) return
       const { data } = await supabase
-        .from('user_settings')
+        .from('ym_user_settings')
         .select('prefs')
         .eq('user_id', user.id)
         .maybeSingle()
@@ -47,7 +47,7 @@ export default function Preferences() {
       Object.entries(values).filter(([, x]) => x !== undefined)
     )
     const { error } = await supabase
-      .from('user_settings')
+      .from('ym_user_settings')
       .upsert({ user_id: user.id, prefs }, { onConflict: 'user_id' })
     setSaving(false)
     if (error) message.error(error.message)

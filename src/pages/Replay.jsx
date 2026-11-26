@@ -20,7 +20,7 @@ export default function Replay() {
   const load = async () => {
     setLoading(true)
     const { data } = await supabase
-      .from('work_traces')
+      .from('ym_work_traces')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(200)
@@ -40,7 +40,7 @@ export default function Replay() {
     }
     // 显式带 user_id，即使 RLS 异常也不会误删其他用户数据
     const { error } = await supabase
-      .from('work_traces')
+      .from('ym_work_traces')
       .delete()
       .eq('user_id', user.id)
     if (error) return message.error(error.message)

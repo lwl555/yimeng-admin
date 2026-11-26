@@ -21,7 +21,7 @@ export default function Points() {
     setLoading(true)
     try {
       const { data, error } = await supabase
-        .from('points_records')
+        .from('ym_points_records')
         .select('*')
         .order('created_at', { ascending: false })
       if (error) message.error(error.message)

@@ -27,7 +27,7 @@ export default function Chat() {
   const loadSessions = async () => {
     try {
       const { data } = await supabase
-        .from('chat_sessions')
+        .from('ym_chat_sessions')
         .select('*')
         .order('created_at', { ascending: false })
       setSessions(data || [])
@@ -45,7 +45,7 @@ export default function Chat() {
     setMessages([]) // 切换会话先清空，避免闪现上一个会话内容
     ;(async () => {
       const { data } = await supabase
-        .from('chat_messages')
+        .from('ym_chat_messages')
         .select('*')
         .eq('session_id', activeId)
         .order('created_at', { ascending: true })
@@ -60,7 +60,7 @@ export default function Chat() {
   const createSession = async () => {
     const { data: { user } } = await supabase.auth.getUser()
     const { data, error } = await supabase
-      .from('chat_sessions')
+      .from('ym_chat_sessions')
       .insert({ user_id: user.id, title: '新对话' })
       .select()
       .single()
@@ -75,7 +75,7 @@ export default function Chat() {
 
   const deleteSession = async (id, e) => {
     e.stopPropagation()
-    await supabase.from('chat_sessions').delete().eq('id', id)
+    await supabase.from('ym_chat_sessions').delete().eq('id', id)
     setSessions((s) => s.filter((x) => x.id !== id))
     if (activeId === id) {
       setActiveId(null)
@@ -96,7 +96,7 @@ export default function Chat() {
     let sid = activeId
     if (!sid) {
       const { data, error } = await supabase
-        .from('chat_sessions')
+        .from('ym_chat_sessions')
         .insert({ user_id: user.id, title: text.slice(0, 20) })
         .select()
         .single()
@@ -116,7 +116,7 @@ export default function Chat() {
 
     // 乐观更新
     setMessages((m) => [...m, { ...userMsg, id: 'tmp-' + Date.now() }])
-    const { error: insErr } = await supabase.from('chat_messages').insert(userMsg)
+    const { error: insErr } = await supabase.from('ym_chat_messages').insert(userMsg)
     if (insErr) {
       message.error('发送失败：' + insErr.message)
       // 回滚临时消息并恢复输入内容
@@ -134,7 +134,7 @@ export default function Chat() {
         session_id: sid,
         user_id: user.id,
       }
-      const { error: rErr } = await supabase.from('chat_messages').insert(reply)
+      const { error: rErr } = await supabase.from('ym_chat_messages').insert(reply)
       if (rErr) {
         message.error('AI 回复保存失败：' + rErr.message)
         setSending(false)
@@ -143,7 +143,7 @@ export default function Chat() {
       // 只有用户仍停留在该会话时才刷新，避免消息串到别的会话
       if (activeIdRef.current === sid) {
         const { data } = await supabase
-          .from('chat_messages')
+          .from('ym_chat_messages')
           .select('*')
           .eq('session_id', sid)
           .order('created_at', { ascending: true })

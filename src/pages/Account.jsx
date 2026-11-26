@@ -23,7 +23,7 @@ export default function Account() {
           return
         }
         const { data } = await supabase
-          .from('account_bindings')
+          .from('ym_account_bindings')
           .select('*')
           .eq('user_id', user.id)
         const map = {}
@@ -48,7 +48,7 @@ export default function Account() {
       message.warning('登录已过期，请重新登录')
       return
     }
-    const { error } = await supabase.from('account_bindings').upsert(
+    const { error } = await supabase.from('ym_account_bindings').upsert(
       {
         user_id: user.id,
         channel: qr.item.key,
@@ -69,7 +69,7 @@ export default function Account() {
   const unbind = async (key) => {
     const { data: { user } } = await supabase.auth.getUser()
     const { error } = await supabase
-      .from('account_bindings')
+      .from('ym_account_bindings')
       .delete()
       .eq('user_id', user.id)
       .eq('channel', key)

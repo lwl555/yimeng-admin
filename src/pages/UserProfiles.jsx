@@ -16,7 +16,7 @@ export default function UserProfiles() {
     setLoading(true)
     try {
       const { data } = await supabase
-        .from('contacts')
+        .from('ym_contacts')
         .select('*')
         .order('created_at', { ascending: false })
       setRows(data || [])
@@ -43,7 +43,7 @@ export default function UserProfiles() {
       message.warning('登录已过期，请重新登录')
       return
     }
-    const { error } = await supabase.from('contacts').insert({ ...v, user_id: user.id })
+    const { error } = await supabase.from('ym_contacts').insert({ ...v, user_id: user.id })
     if (error) return message.error(error.message)
     setOpen(false)
     form.resetFields()
@@ -56,7 +56,7 @@ export default function UserProfiles() {
       message.warning('登录已过期，请重新登录')
       return
     }
-    const { error } = await supabase.from('contacts').delete().eq('id', row.id)
+    const { error } = await supabase.from('ym_contacts').delete().eq('id', row.id)
     if (error) return message.error('删除失败：' + error.message)
     message.success('已删除')
     load()
