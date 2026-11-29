@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Layout, Menu, Avatar, Dropdown, Tag, Space } from 'antd'
 import {
   MessageOutlined,
@@ -20,9 +20,14 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   SafetyCertificateOutlined,
+  DesktopOutlined,
+  StopOutlined,
+  BarsOutlined,
 } from '@ant-design/icons'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import { signOutEverywhere } from '../lib/signOut'
+import AccountBadge from './AccountBadge'
 
 const { Header, Sider, Content } = Layout
 
@@ -34,6 +39,7 @@ const MENU = [
     type: 'group',
     children: [
       { key: '/chat', icon: <MessageOutlined />, label: '智能对话' },
+      { key: '/my-compute', icon: <ThunderboltOutlined />, label: '我的算力' },
       { key: '/chat-history', icon: <HistoryOutlined />, label: '对话历史' },
     ],
   },
@@ -43,7 +49,10 @@ const MENU = [
     type: 'group',
     children: [
       { key: '/tasks', icon: <AppstoreOutlined />, label: '任务管理' },
+      { key: '/cloud-agents', icon: <TeamOutlined />, label: '云端智能体' },
       { key: '/agentic-settings', icon: <RobotOutlined />, label: '智能体设置' },
+      { key: '/reply-rules', icon: <StopOutlined />, label: '不回复名单' },
+      { key: '/reply-logs', icon: <BarsOutlined />, label: '回复记录' },
       { key: '/knowledge', icon: <BookOutlined />, label: '知识库' },
       { key: '/coze-workflow', icon: <ApiOutlined />, label: '工作流' },
       { key: '/proactive', icon: <ThunderboltOutlined />, label: '主动智能' },
@@ -57,6 +66,7 @@ const MENU = [
       { key: '/replay', icon: <PlayCircleOutlined />, label: '工作流回放' },
       { key: '/reports', icon: <FileTextOutlined />, label: '运行报告' },
       { key: '/user-profiles', icon: <TeamOutlined />, label: '用户画像' },
+      { key: '/program-status', icon: <DesktopOutlined />, label: '程序运行状态' },
     ],
   },
   {
@@ -77,16 +87,21 @@ const MENU = [
 
 const TITLES = {
   '/chat': '智能对话',
+  '/my-compute': '我的算力',
   '/chat-history': '对话历史',
   '/tasks': '任务管理',
+  '/cloud-agents': '云端智能体',
   '/tasks/create': '新建任务',
   '/agentic-settings': '智能体设置',
+  '/reply-rules': '不回复名单',
+  '/reply-logs': '回复记录',
   '/knowledge': '知识库',
   '/coze-workflow': '工作流',
   '/proactive': '主动智能',
   '/replay': '工作流回放',
   '/reports': '运行报告',
   '/user-profiles': '用户画像',
+  '/program-status': '程序运行状态',
   '/profile': '个人中心',
   '/profile/points': '积分明细',
   '/pricing': '套餐与充值',
@@ -98,11 +113,36 @@ const TITLES = {
 
 export default function AppLayout() {
   const [collapsed, setCollapsed] = useState(false)
+  // 付费只跟管理员有关：普通用户端不显示「套餐与充值」
+  const [role, setRole] = useState('user')
   const navigate = useNavigate()
   const location = useLocation()
 
+  useEffect(() => {
+    let cancelled = false
+    supabase
+      .rpc('ym_role')
+      .then(({ data }) => {
+        if (!cancelled && typeof data === 'string' && data) setRole(data)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const menu = useMemo(() => {
+    if (role !== 'user') return MENU
+    // 普通用户只保留工作台 + 账户基础项，自动化/洞察/开放平台都不给
+    const allowed = new Set(['/chat', '/my-compute', '/chat-history', '/profile', '/account', '/preferences'])
+    return MENU.map((g) => ({
+      ...g,
+      children: g.children.filter((it) => allowed.has(it.key)),
+    })).filter((g) => g.children.length > 0)
+  }, [role])
+
   // 菜单高亮：只在真实存在的菜单项里匹配，避免 /tasks/create 这类子路由没有高亮
-  const menuKeys = MENU.flatMap((g) => g.children.map((c) => c.key))
+  const menuKeys = menu.flatMap((g) => g.children.map((c) => c.key))
   const selectedKey =
     menuKeys
       .filter(
@@ -123,7 +163,7 @@ export default function AppLayout() {
       if (key === 'profile') navigate('/profile')
       else if (key === 'points') navigate('/profile/points')
       else if (key === 'logout') {
-        await supabase.auth.signOut()
+        await signOutEverywhere('web')
         navigate('/login', { replace: true })
       }
     },
@@ -141,14 +181,14 @@ export default function AppLayout() {
       >
         <div className="app-logo">
           <div className="app-logo-mark">伊</div>
-          <span className="logo-text">伊梦分身</span>
+          <span className="logo-text">集梦Ai</span>
         </div>
         <Menu
           theme="dark"
           mode="inline"
           selectedKeys={[selectedKey]}
           defaultOpenKeys={['work', 'automation', 'insight', 'account']}
-          items={MENU}
+          items={menu}
           onClick={({ key }) => navigate(key)}
           style={{ borderInlineEnd: 'none' }}
         />
@@ -164,12 +204,12 @@ export default function AppLayout() {
             </span>
             <span className="app-header-title">{title}</span>
             <Tag color="blue" style={{ marginLeft: 4 }}>
-              管理后台
+              工作台
             </Tag>
           </Space>
 
           <div className="app-header-right">
-            <Tag color="gold">标准版</Tag>
+            <AccountBadge />
             <Dropdown menu={userMenu} placement="bottomRight">
               <Space style={{ cursor: 'pointer' }}>
                 <Avatar

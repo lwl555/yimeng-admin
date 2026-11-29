@@ -7,10 +7,12 @@
 const DATA_PREFIX = 'yimeng_demo_data_'
 const SESSION_KEY = 'yimeng_demo_session'
 
-// 默认门禁账号。用户可自行修改这里。
+// 默认门禁账号。
+// P2-11：原来内置 admin@yimeng.local / 123456，一旦有人在生产环境误开演示模式，
+// 就是个公开的弱口令后门。现在默认留空，必须由使用方显式填一个强口令才能登录。
 export const DEMO_ACCOUNT = {
-  email: 'admin@yimeng.local',
-  password: '123456',
+  email: '',
+  password: '',
   label: '演示管理员',
 }
 
@@ -197,6 +199,13 @@ const demoAuth = {
   },
 
   async signInWithPassword({ email, password }) {
+    // 未配置演示账号时直接拒绝，避免「空邮箱 + 空密码」蒙对
+    if (!DEMO_ACCOUNT.email || !DEMO_ACCOUNT.password) {
+      return {
+        data: { session: null },
+        error: { message: '演示模式未配置账号，请先设置 DEMO_ACCOUNT 的邮箱与强密码' },
+      }
+    }
     const ok =
       email?.trim().toLowerCase() === DEMO_ACCOUNT.email.toLowerCase() &&
       password === DEMO_ACCOUNT.password

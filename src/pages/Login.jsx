@@ -14,7 +14,7 @@ export default function Login({ session }) {
   const { message } = App.useApp()
   const navigate = useNavigate()
   const location = useLocation()
-  const [tab, setTab] = useState('phone')
+  const [tab, setTab] = useState('email')
   const [loading, setLoading] = useState(false)
   const [countdown, setCountdown] = useState(0)
   const [phone, setPhone] = useState('')
@@ -85,27 +85,18 @@ export default function Login({ session }) {
     }
   }
 
-  // 邮箱注册
-  const onEmailRegister = async ({ email, password }) => {
-    setLoading(true)
-    try {
-      const { error } = await supabase.auth.signUp({ email, password })
-      if (error) throw error
-      message.success('注册成功，请查收邮箱验证链接')
-    } catch (e) {
-      message.error(e.message || '注册失败')
-    } finally {
-      setLoading(false)
-    }
+  // 账号只能由作者/管理员在后台创建，前端不再提供自助注册
+  const onEmailRegister = async () => {
+    message.info('账号由管理员统一创建，请联系管理员开通')
   }
 
   return (
     <div className="login-wrap">
       <Card className="login-card" variant="borderless">
         <div className="login-brand">
-          <div className="login-brand-mark">伊</div>
+          <div className="login-brand-mark">集</div>
           <div>
-            <div className="login-brand-title">伊梦分身</div>
+            <div className="login-brand-title">集梦Ai</div>
             <div className="login-brand-sub">AI 视觉驱动 · 自动回复管理后台</div>
           </div>
         </div>
@@ -164,7 +155,7 @@ export default function Login({ session }) {
                     block
                     loading={loading}
                   >
-                    登录 / 注册
+                    登录
                   </Button>
                 </Form>
               ),
@@ -213,19 +204,8 @@ export default function Login({ session }) {
                     >
                       登录
                     </Button>
-                    <Button
-                      size="large"
-                      block
-                      onClick={async () => {
-                        try {
-                          const v = await emailForm.validateFields()
-                          await onEmailRegister(v)
-                        } catch {
-                          /* 校验失败由表单提示 */
-                        }
-                      }}
-                    >
-                      注册新账号
+                    <Button size="large" block onClick={onEmailRegister}>
+                      没有账号？联系管理员开通
                     </Button>
                   </Space>
                 </Form>
@@ -253,10 +233,10 @@ export default function Login({ session }) {
 
         {tab === 'phone' && (
           <Alert
-            type="info"
+            type="warning"
             showIcon
             style={{ marginTop: 14, fontSize: 12 }}
-            message="手机号登录需要 Supabase 项目已配置短信服务商（如 Twilio）"
+            message="当前 Supabase 项目未开通手机短信登录，请使用邮箱注册或登录"
           />
         )}
 

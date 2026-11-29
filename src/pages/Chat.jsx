@@ -5,10 +5,6 @@ import { supabase } from '../lib/supabase'
 
 const { TextArea } = Input
 
-// 未接后端时的演示回复，说明接入位置
-const DEMO_REPLY =
-  '这是演示模式。接入真实 AI 需要配置后端代理（在「系统设置」里填 API Key 与服务地址）。\n\n原版架构是：客户端截图 → 服务端 SSE 流式接口 → 豆包视觉模型识别 → 豆包文本模型生成回复 → 返回客户端发送。'
-
 export default function Chat() {
   const { message } = App.useApp()
   const [sessions, setSessions] = useState([])
@@ -87,6 +83,13 @@ export default function Chat() {
     const text = input.trim()
     if (!text || sending) return
 
+    // 先把当前会话的历史上下文收好（要在 setMessages 之前取，
+    // 否则会把刚发的这条重复带进去）
+    const history = messages
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({ role: m.role, content: String(m.content || '') }))
+      .filter((m) => m.content)
+
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) {
       message.error('登录已过期，请重新登录')
@@ -126,11 +129,55 @@ export default function Chat() {
       return
     }
 
-    // 演示回复（真实接入时替换为 SSE 调用）
-    setTimeout(async () => {
+    // 真正调模型：走服务端 ai-chat 云函数，用平台自己的密钥。
+    // 用户（普通用户也一样）不需要配任何 Key —— 密钥只在服务端环境变量里。
+    let replyText = ''
+    try {
+      const {
+        data: { session }
+      } = await supabase.auth.getSession()
+      const token = session?.access_token
+      if (!token) throw new Error('登录已过期，请重新登录')
+
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+      const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
+      const res = await fetch(`${supabaseUrl}/functions/v1/ai-chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          apikey: anonKey
+        },
+        body: JSON.stringify({ messages: [...history, { role: 'user', content: text }] })
+      })
+
+      let payload = null
+      try {
+        payload = await res.json()
+      } catch {
+        /* 非 JSON 响应 */
+      }
+      if (!res.ok || !payload?.ok) {
+        const reason =
+          payload?.error ||
+          (res.status === 401
+            ? '登录已过期，请重新登录'
+            : `服务返回 ${res.status}，请稍后重试`)
+        throw new Error(reason)
+      }
+      replyText = String(payload.reply || '').trim()
+      if (!replyText) throw new Error('模型返回空内容，请重试')
+    } catch (e) {
+      message.error('AI 回复失败：' + (e?.message || e))
+      // 用户消息已经存进库了，这里不倒回，只是没有回复
+      setSending(false)
+      return
+    }
+
+    {
       const reply = {
         role: 'assistant',
-        content: DEMO_REPLY,
+        content: replyText,
         session_id: sid,
         user_id: user.id,
       }
@@ -150,7 +197,7 @@ export default function Chat() {
         setMessages(data || [])
       }
       setSending(false)
-    }, 600)
+    }
   }
 
   return (
@@ -241,8 +288,8 @@ export default function Chat() {
             />
             <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
               <Space>
-                <Tag color="blue">豆包 Seed 2.0 Lite（视觉）</Tag>
-                <Tag color="purple">豆包 Seed 1.6（回复）</Tag>
+                <Tag color="blue">平台模型（视觉）</Tag>
+                <Tag color="purple">平台模型（回复）</Tag>
               </Space>
               <Button type="primary" icon={<SendOutlined />} loading={sending} onClick={send}>
                 发送

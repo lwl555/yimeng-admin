@@ -22,7 +22,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         algorithm: theme.defaultAlgorithm,
         token: {
           colorPrimary: brand,
-          borderRadius: 8,
+          borderRadius: 6,
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif',
         },

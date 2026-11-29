@@ -2,10 +2,16 @@ import React, { useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { Spin } from 'antd'
 import { supabase, isConfigured } from './lib/supabase'
+import { isAuthorEmail } from './lib/roles'
 import AppLayout from './components/AppLayout'
-import Login from './pages/Login'
+import UnifiedLogin from './pages/UnifiedLogin'
+import CustomerLogin from './pages/CustomerLogin'
+import AuthorLogin from './pages/AuthorLogin'
+import DeviceLogin from './pages/DeviceLogin'
+import AuthorDashboard from './pages/AuthorDashboard'
 import Chat from './pages/Chat'
 import Tasks from './pages/Tasks'
+import CloudAgents from './pages/CloudAgents'
 import Knowledge from './pages/Knowledge'
 import AgenticSettings from './pages/AgenticSettings'
 import CozeWorkflow from './pages/CozeWorkflow'
@@ -21,6 +27,10 @@ import UserProfiles from './pages/UserProfiles'
 import OpenPlatform from './pages/OpenPlatform'
 import Proactive from './pages/Proactive'
 import Pricing from './pages/Pricing'
+import ProgramStatus from './pages/ProgramStatus'
+import ReplyRules from './pages/ReplyRules'
+import ReplyLogs from './pages/ReplyLogs'
+import MyCompute from './pages/MyCompute'
 import Setup from './pages/Setup'
 
 function Booting() {
@@ -41,16 +51,58 @@ function Booting() {
   )
 }
 
-function RequireAuth({ session, children }) {
+/** 当前登录账号的角色：author / admin / user / guest */
+function useRole(session) {
+  const [role, setRole] = useState(undefined) // undefined = 还没查出来
+  useEffect(() => {
+    if (session === undefined) return
+    if (!session) {
+      setRole('guest')
+      return
+    }
+    let cancelled = false
+    const resolve = async () => {
+      let next = null
+      try {
+        const { data, error } = await supabase.rpc('ym_role')
+        if (!error && typeof data === 'string' && data !== 'guest') next = data
+      } catch {
+        /* 未执行 schema_roles.sql */
+      }
+      if (!next) {
+        // 回落：老数据库里只有作者邮箱这一种身份
+        next = isAuthorEmail(session.user?.email) ? 'author' : 'user'
+      }
+      if (!cancelled) setRole(next)
+    }
+    resolve()
+    return () => {
+      cancelled = true
+    }
+  }, [session])
+  return role
+}
+
+function RequireStaff({ session, role, children }) {
   const loc = useLocation()
-  if (!session) {
-    return <Navigate to="/login" state={{ from: loc.pathname }} replace />
-  }
+  if (!session) return <Navigate to="/author/login" state={{ from: loc.pathname }} replace />
+  if (role === undefined) return <Booting />
+  if (role !== 'author' && role !== 'admin') return <Navigate to="/" replace />
+  return children
+}
+
+function RequireCustomer({ session, role, children }) {
+  const loc = useLocation()
+  if (!session) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
+  if (role === undefined) return <Booting />
+  // 管理岗有自己的后台，不进客户端功能区
+  if (role === 'author' || role === 'admin') return <Navigate to="/author" replace />
   return children
 }
 
 export default function App() {
   const [session, setSession] = useState(undefined)
+  const role = useRole(session)
 
   useEffect(() => {
     if (!isConfigured) {
@@ -68,6 +120,33 @@ export default function App() {
     return () => sub.subscription.unsubscribe()
   }, [])
 
+  // 账号被停用后，即使本地还留着旧会话也要立即踢出
+  // 注意：作者/管理员不走客户白名单，否则作者邮箱不在 ym_customers 里会被自己踢掉
+  useEffect(() => {
+    if (!session) return
+    if (role === undefined) return
+    if (role === 'author' || role === 'admin') return
+    let cancelled = false
+    const check = async () => {
+      try {
+        const { data, error } = await supabase.rpc('ym_is_customer_allowed', {
+          p_email: session.user?.email,
+        })
+        if (cancelled || error) return
+        if (data === false) {
+          await supabase.auth.signOut()
+          if (!cancelled) setSession(null)
+        }
+      } catch {
+        /* 未执行权限补丁时忽略 */
+      }
+    }
+    check()
+    return () => {
+      cancelled = true
+    }
+  }, [session, role])
+
   if (session === undefined) return <Booting />
 
   // 未配置 Supabase 时先引导填写配置
@@ -82,19 +161,42 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={<Login session={session} />} />
+      <Route path="/login" element={<UnifiedLogin session={session} />} />
+      <Route path="/login/email" element={<CustomerLogin session={session} />} />
+      {/* 客户端跳转用的登录页，登录成功后回到 127.0.0.1 回调，不走站内跳转 */}
+      <Route path="/device-login" element={<DeviceLogin />} />
+      <Route path="/author/login" element={<AuthorLogin session={session} />} />
+      <Route
+        path="/author"
+        element={
+          <RequireStaff session={session} role={role}>
+            <AuthorDashboard />
+          </RequireStaff>
+        }
+      />
+      {/* 作者/管理员：全网客户端运行状态 */}
+      <Route
+        path="/author/program-status"
+        element={
+          <RequireStaff session={session} role={role}>
+            <ProgramStatus staff />
+          </RequireStaff>
+        }
+      />
       <Route
         path="/"
         element={
-          <RequireAuth session={session}>
+          <RequireCustomer session={session} role={role}>
             <AppLayout />
-          </RequireAuth>
+          </RequireCustomer>
         }
       >
         <Route index element={<Navigate to="/chat" replace />} />
         <Route path="chat" element={<Chat />} />
+        <Route path="my-compute" element={<MyCompute />} />
         <Route path="chat-history" element={<ChatHistory />} />
         <Route path="tasks" element={<Tasks />} />
+        <Route path="cloud-agents" element={<CloudAgents />} />
         <Route path="tasks/create" element={<Tasks mode="create" />} />
         <Route path="knowledge" element={<Knowledge />} />
         <Route path="agentic-settings" element={<AgenticSettings />} />
@@ -104,12 +206,19 @@ export default function App() {
         <Route path="proactive" element={<Proactive />} />
         <Route path="profile" element={<Profile />} />
         <Route path="profile/points" element={<Points />} />
-        <Route path="pricing" element={<Pricing />} />
+        {/* 套餐与充值只对管理员开放：普通用户不参与付费，直接回工作台 */}
+        <Route
+          path="pricing"
+          element={role === 'user' ? <Navigate to="/chat" replace /> : <Pricing />}
+        />
         <Route path="account" element={<Account />} />
         <Route path="settings" element={<Settings />} />
         <Route path="preferences" element={<Preferences />} />
         <Route path="user-profiles" element={<UserProfiles />} />
         <Route path="open-platform" element={<OpenPlatform />} />
+        <Route path="program-status" element={<ProgramStatus />} />
+        <Route path="reply-rules" element={<ReplyRules />} />
+        <Route path="reply-logs" element={<ReplyLogs />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

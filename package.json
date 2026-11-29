@@ -1,9 +1,9 @@
 {
-  "name": "yimeng-admin",
+  "name": "jimeng-ai-admin",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "伊梦分身 - 管理后台（Web 复刻版）",
+  "description": "集梦Ai - 双后台管理系统",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -14,6 +14,7 @@
     "@supabase/supabase-js": "^2.49.0",
     "antd": "^5.22.7",
     "dayjs": "^1.11.13",
+    "gh-pages": "^6.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",

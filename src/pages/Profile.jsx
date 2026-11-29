@@ -9,6 +9,8 @@ export default function Profile() {
   const [user, setUser] = useState(null)
   const [profile, setProfile] = useState(null)
   const [points, setPoints] = useState(0)
+  const [role, setRole] = useState('user')
+  const [planActive, setPlanActive] = useState(null)
 
   useEffect(() => {
     ;(async () => {
@@ -22,6 +24,17 @@ export default function Profile() {
         .maybeSingle()
       setProfile(p)
 
+      try {
+        const { data: st } = await supabase.rpc('ym_my_status')
+        const row = Array.isArray(st) ? st[0] : st
+        if (row) {
+          if (typeof row.role === 'string' && row.role) setRole(row.role)
+          setPlanActive(row.plan_active === true)
+        }
+      } catch {
+        /* 读取失败按普通用户处理 */
+      }
+
       const { data: pr } = await supabase
         .from('ym_points_records')
         .select('type, amount')
@@ -34,6 +47,8 @@ export default function Profile() {
     })().catch((e) => message.error(e.message))
   }, [message])
 
+  const isUser = role === 'user'
+
   const nickname =
     profile?.nickname || user?.user_metadata?.nickname || user?.email?.split('@')[0] || '用户'
 
@@ -42,9 +57,13 @@ export default function Profile() {
       <div className="page-head">
         <div>
           <h2>个人中心</h2>
-          <p>账号信息、会员状态与积分概览</p>
+          <p>{isUser ? '账号信息与使用情况' : '账号信息、会员状态与积分概览'}</p>
         </div>
-        <Button type="primary" href="#/pricing">升级套餐</Button>
+        {!isUser && (
+          <Button type="primary" href="#/pricing">
+            升级套餐
+          </Button>
+        )}
       </div>
 
       <Row gutter={[18, 18]}>
@@ -59,9 +78,15 @@ export default function Profile() {
             <div style={{ color: '#8a94a6', fontSize: 13, marginBottom: 10 }}>
               {user?.email || user?.phone || '—'}
             </div>
-            <Tag color="gold" icon={<CrownOutlined />}>
-              {profile?.vip_level && profile.vip_level !== 'none' ? profile.vip_level : '免费版'}
-            </Tag>
+            {isUser ? (
+              <Tag color={planActive === false ? 'red' : 'green'}>
+                {planActive === false ? '服务已暂停' : '服务正常'}
+              </Tag>
+            ) : (
+              <Tag color="gold" icon={<CrownOutlined />}>
+                {profile?.vip_level && profile.vip_level !== 'none' ? profile.vip_level : '免费版'}
+              </Tag>
+            )}
             <Divider style={{ margin: '18px 0' }} />
             <Row>
               <Col span={12}>
@@ -86,18 +111,31 @@ export default function Profile() {
               </Descriptions.Item>
               <Descriptions.Item label="邮箱">{user?.email || '未绑定'}</Descriptions.Item>
               <Descriptions.Item label="手机号">{user?.phone || '未绑定'}</Descriptions.Item>
-              <Descriptions.Item label="会员等级">
-                {profile?.vip_level && profile.vip_level !== 'none' ? (
-                  <Tag color="gold">{profile.vip_level}</Tag>
-                ) : (
-                  <Tag>免费版</Tag>
-                )}
-              </Descriptions.Item>
-              <Descriptions.Item label="会员到期">
-                {profile?.vip_expire_at
-                  ? dayjs(profile.vip_expire_at).format('YYYY-MM-DD')
-                  : '—'}
-              </Descriptions.Item>
+              {!isUser && (
+                <>
+                  <Descriptions.Item label="会员等级">
+                    {profile?.vip_level && profile.vip_level !== 'none' ? (
+                      <Tag color="gold">{profile.vip_level}</Tag>
+                    ) : (
+                      <Tag>免费版</Tag>
+                    )}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="会员到期">
+                    {profile?.vip_expire_at
+                      ? dayjs(profile.vip_expire_at).format('YYYY-MM-DD')
+                      : '—'}
+                  </Descriptions.Item>
+                </>
+              )}
+              {isUser && (
+                <Descriptions.Item label="服务状态">
+                  {planActive === false ? (
+                    <Tag color="red">服务已暂停，请联系管理员</Tag>
+                  ) : (
+                    <Tag color="green">正常</Tag>
+                  )}
+                </Descriptions.Item>
+              )}
               <Descriptions.Item label="最后登录">
                 {user?.last_sign_in_at
                   ? dayjs(user.last_sign_in_at).format('YYYY-MM-DD HH:mm')
@@ -113,11 +151,13 @@ export default function Profile() {
                   积分明细
                 </Button>
               </Col>
-              <Col xs={12} md={6}>
-                <Button block icon={<CrownOutlined />} href="#/pricing">
-                  套餐充值
-                </Button>
-              </Col>
+              {!isUser && (
+                <Col xs={12} md={6}>
+                  <Button block icon={<CrownOutlined />} href="#/pricing">
+                    套餐充值
+                  </Button>
+                </Col>
+              )}
               <Col xs={12} md={6}>
                 <Button block icon={<UserOutlined />} href="#/account">
                   账号绑定
