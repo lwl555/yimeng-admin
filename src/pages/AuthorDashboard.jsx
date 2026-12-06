@@ -20,6 +20,7 @@ import {
 } from 'antd'
 import {
   CrownOutlined,
+  FireOutlined,
   DeleteOutlined,
   LogoutOutlined,
   PlusOutlined,
@@ -59,6 +60,13 @@ function formatTime(value) {
   }
 }
 
+// 2026-12-06：今日 0 点（浏览器本地时区）
+function startOfTodayISO() {
+  const d = new Date()
+  d.setHours(0, 0, 0, 0)
+  return d.toISOString()
+}
+
 function shortId(value) {
   return value ? `${String(value).slice(0, 8)}…` : '-'
 }
@@ -79,6 +87,9 @@ export default function AuthorDashboard() {
   const [addSaving, setAddSaving] = useState(false)
   const [addForm] = Form.useForm()
   const [myRole, setMyRole] = useState('user')
+  // 2026-12-06：今日总消耗算力（null=未读到，不用 0 冒充）
+  const [todayCompute, setTodayCompute] = useState(null)
+  const [todayComputeCalls, setTodayComputeCalls] = useState(0)
 
   // 角色与登录校验统一走服务端判断：作者看全部标签，管理员只看团队/设备/公告/模型
   const isAuthor = myRole === 'author'
@@ -86,7 +97,7 @@ export default function AuthorDashboard() {
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      const [customerRes, profileRes, taskRes, orderRes, auditRes, taskCountRes, orderCountRes] =
+      const [customerRes, profileRes, taskRes, orderRes, auditRes, taskCountRes, orderCountRes, computeRes] =
         await Promise.all([
           supabase.from('ym_customers').select('*').order('created_at', { ascending: false }),
           supabase.from('ym_profiles').select('id,email,nickname,vip_level,created_at'),
@@ -107,6 +118,11 @@ export default function AuthorDashboard() {
             .limit(100),
           supabase.from('ym_tasks').select('*', { count: 'exact', head: true }),
           supabase.from('ym_orders').select('*', { count: 'exact', head: true }),
+          supabase
+            .from('ym_compute_logs')
+            .select('delta, created_at')
+            .gte('created_at', startOfTodayISO())
+            .limit(5000),
         ])
 
       const firstError = [
@@ -117,7 +133,39 @@ export default function AuthorDashboard() {
         auditRes.error,
         taskCountRes.error,
         orderCountRes.error,
+        // computeRes.error 故意不放进 firstError：算力日志读不到不该让整页报错
       ].find(Boolean)
+
+      // 今日总消耗算力：只统计扣费（delta<0）的绝对值；读不到就置 null 显示 '-'
+      // 两级取数：① 直接读 ym_compute_logs（快，但可能被 RLS 拦）
+      //          ② 读不到就调 admin_today_compute()（security definer，绕过 RLS）
+      let computeOk = false
+      try {
+        if (!computeRes.error && Array.isArray(computeRes.data)) {
+          const charged = computeRes.data.filter((r) => Number(r.delta) < 0)
+          setTodayCompute(charged.reduce((sum, r) => sum + Math.abs(Number(r.delta) || 0), 0))
+          setTodayComputeCalls(charged.length)
+          computeOk = true
+        }
+      } catch {
+        computeOk = false
+      }
+      if (!computeOk) {
+        try {
+          const { data: rpcData, error: rpcErr } = await supabase.rpc('admin_today_compute')
+          const row = Array.isArray(rpcData) ? rpcData[0] : rpcData
+          if (!rpcErr && row) {
+            setTodayCompute(Number(row.total) || 0)
+            setTodayComputeCalls(Number(row.calls) || 0)
+          } else {
+            setTodayCompute(null)
+            setTodayComputeCalls(0)
+          }
+        } catch {
+          setTodayCompute(null)
+          setTodayComputeCalls(0)
+        }
+      }
 
       if (firstError) {
         const code = firstError.code || ''
@@ -490,6 +538,25 @@ export default function AuthorDashboard() {
           </Col>
         </Row>
         )}
+
+        {/* 2026-12-06：今日总消耗算力。放在 isAuthor 之外，作者和普通管理员都能看到。 */}
+        <Row gutter={[16, 16]} style={{ marginTop: 16 }}>
+          <Col xs={24} sm={12} lg={6}>
+            <Card className="stat-card">
+              <Statistic
+                title="今日总消耗算力"
+                value={todayCompute === null ? '-' : todayCompute}
+                prefix={<FireOutlined />}
+                suffix={
+                  todayCompute === null
+                    ? ''
+                    : `点 / ${todayComputeCalls} 次`
+                }
+                valueStyle={{ color: '#cf1322' }}
+              />
+            </Card>
+          </Col>
+        </Row>
 
         <Card style={{ marginTop: 18 }}>
           <Tabs
