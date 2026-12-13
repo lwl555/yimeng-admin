@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import { Spin } from 'antd'
+import { Button, Spin } from 'antd'
 import { supabase, isConfigured } from './lib/supabase'
 import { isAuthorEmail } from './lib/roles'
 import AppLayout from './components/AppLayout'
@@ -83,11 +83,52 @@ function useRole(session) {
   return role
 }
 
+/** 非管理岗访问后台时显示，不再跳转（避免和 "/" 互相 Navigate 造成死循环） */
+function NoAccess({ role }) {
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: '#f5f7fa',
+        padding: 24,
+      }}
+    >
+      <div style={{ textAlign: 'center', maxWidth: 380 }}>
+        <div style={{ fontSize: 18, fontWeight: 500, marginBottom: 8, color: '#1f2937' }}>
+          没有后台权限
+        </div>
+        <div style={{ fontSize: 13, color: '#8a94a6', marginBottom: 22, lineHeight: 1.8 }}>
+          后台仅限「管理员」与「作者」使用。
+          <br />
+          当前账号角色：{role || '未知'}
+        </div>
+        <Button
+          type="primary"
+          onClick={async () => {
+            try {
+              await supabase.auth.signOut()
+            } catch {
+              /* 忽略 */
+            }
+            window.location.hash = '#/login'
+          }}
+        >
+          退出并返回登录
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function RequireStaff({ session, role, children }) {
   const loc = useLocation()
-  if (!session) return <Navigate to="/author/login" state={{ from: loc.pathname }} replace />
+  if (!session) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
   if (role === undefined) return <Booting />
-  if (role !== 'author' && role !== 'admin') return <Navigate to="/" replace />
+  // 关键：整站只给管理员和作者。普通用户即使已登录也看不到任何页面。
+  if (role !== 'author' && role !== 'admin') return <NoAccess role={role} />
   return children
 }
 
@@ -95,7 +136,6 @@ function RequireCustomer({ session, role, children }) {
   const loc = useLocation()
   if (!session) return <Navigate to="/login" state={{ from: loc.pathname }} replace />
   if (role === undefined) return <Booting />
-  // 管理岗有自己的后台，不进客户端功能区
   if (role === 'author' || role === 'admin') return <Navigate to="/author" replace />
   return children
 }
@@ -186,9 +226,9 @@ export default function App() {
       <Route
         path="/"
         element={
-          <RequireCustomer session={session} role={role}>
+          <RequireStaff session={session} role={role}>
             <AppLayout />
-          </RequireCustomer>
+          </RequireStaff>
         }
       >
         <Route index element={<Navigate to="/chat" replace />} />
