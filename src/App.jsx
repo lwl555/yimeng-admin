@@ -9,6 +9,8 @@ import CustomerLogin from './pages/CustomerLogin'
 import AuthorLogin from './pages/AuthorLogin'
 import DeviceLogin from './pages/DeviceLogin'
 import AuthorDashboard from './pages/AuthorDashboard'
+import ModelAdmin from './pages/ModelAdmin'
+import Credits from './pages/Credits'
 import Chat from './pages/Chat'
 import Tasks from './pages/Tasks'
 import CloudAgents from './pages/CloudAgents'
@@ -223,6 +225,24 @@ export default function App() {
           </RequireStaff>
         }
       />
+      {/* 模型管理：只有作者（RPC 里也二次校验 ym_is_author） */}
+      <Route
+        path="/author/models"
+        element={
+          <RequireStaff session={session} role={role}>
+            <ModelAdmin />
+          </RequireStaff>
+        }
+      />
+      {/* 善力与订单：管理员可看，作者可改价 */}
+      <Route
+        path="/author/credits"
+        element={
+          <RequireStaff session={session} role={role}>
+            <Credits />
+          </RequireStaff>
+        }
+      />
       <Route
         path="/"
         element={
@@ -231,7 +251,7 @@ export default function App() {
           </RequireStaff>
         }
       >
-        <Route index element={<Navigate to="/chat" replace />} />
+        <Route index element={<Navigate to="/author" replace />} />
         <Route path="chat" element={<Chat />} />
         <Route path="my-compute" element={<MyCompute />} />
         <Route path="chat-history" element={<ChatHistory />} />
