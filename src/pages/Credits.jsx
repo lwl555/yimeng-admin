@@ -1,0 +1,504 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Col,
+  Descriptions,
+  Form,
+  Input,
+  InputNumber,
+  Modal,
+  Row,
+  Select,
+  Space,
+  Statistic,
+  Table,
+  Tag,
+  Typography,
+} from 'antd'
+import { ReloadOutlined, SaveOutlined, WalletOutlined, ShoppingOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import dayjs from 'dayjs'
+import { supabase } from '../lib/supabase'
+import StaffHeader from '../components/StaffHeader'
+
+const { Text, Paragraph } = Typography
+
+/** 金额（分）→ ¥ 显示 */
+const yuan = (cents) => (cents === null || cents === undefined ? '未定价' : `¥ ${(Number(cents) / 100).toFixed(2)}`)
+
+/**
+ * 善力与订单：平台统一用「善力」计费。
+ *   - 兑换比例、下单弹窗联系方式：作者可改
+ *   - 善力包价格、每模型每次消耗：作者可改（管理员只读）
+ *   - 订单列表：管理员/作者都能看
+ */
+export default function Credits() {
+  const { message } = App.useApp()
+  const [isAuthor, setIsAuthor] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const [cfg, setCfg] = useState(null)
+  const [products, setProducts] = useState([])
+  const [rates, setRates] = useState([])
+  const [orders, setOrders] = useState([])
+  const [usage, setUsage] = useState(null)
+
+  const [editCfg, setEditCfg] = useState(false)
+  const [editProduct, setEditProduct] = useState(null)
+  const [editRate, setEditRate] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [cfgForm] = Form.useForm()
+  const [prodForm] = Form.useForm()
+  const [rateForm] = Form.useForm()
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [c, p, r, o, u] = await Promise.all([
+        supabase.rpc('ym_pay_settings_get'),
+        supabase.from('ym_compute_products').select('*').order('sort'),
+        supabase.from('ym_compute_rates').select('*').order('model_name'),
+        supabase.from('ym_orders').select('*').order('created_at', { ascending: false }).limit(50),
+        supabase.rpc('ym_usage_summary', { p_days: 7 }),
+      ])
+      if (c.error) throw c.error
+      setCfg(c.data || {})
+      setProducts(p.data || [])
+      setRates(r.data || [])
+      setOrders(o.data || [])
+      setUsage(u.error ? null : u.data)
+    } catch (e) {
+      setError(e?.message || String(e))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    supabase.rpc('ym_is_author').then(({ data }) => setIsAuthor(data === true))
+    load()
+  }, [load])
+
+  const ratio = Number(cfg?.credits_per_yuan || 0)
+  const unit = cfg?.unit_name || '善力'
+
+  const saveCfg = async () => {
+    const v = await cfgForm.validateFields()
+    setSaving(true)
+    try {
+      const { error: e } = await supabase.rpc('ym_pay_settings_set', {
+        p_credits_per_yuan: v.credits_per_yuan,
+        p_unit_name: v.unit_name,
+        p_popup_title: v.popup_title,
+        p_popup_note: v.popup_note,
+        p_wechat_id: v.wechat_id,
+        p_qr_image_url: v.qr_image_url,
+      })
+      if (e) throw e
+      message.success('已保存')
+      setEditCfg(false)
+      load()
+    } catch (e) {
+      message.error(e?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveProduct = async () => {
+    const v = await prodForm.validateFields()
+    setSaving(true)
+    try {
+      const { error: e } = await supabase.rpc('ym_credits_product_upsert', {
+        p_id: editProduct?.id ?? null,
+        p_name: v.name,
+        p_credits: v.credits,
+        p_price_cents: Math.round(Number(v.price_yuan || 0) * 100),
+        p_note: v.note || '',
+        p_active: !!v.active,
+        p_sort: v.sort ?? 100,
+      })
+      if (e) throw e
+      message.success('已保存')
+      setEditProduct(null)
+      load()
+    } catch (e) {
+      message.error(e?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveRate = async () => {
+    const v = await rateForm.validateFields()
+    setSaving(true)
+    try {
+      const { error: e } = await supabase.rpc('ym_credits_rate_set', {
+        p_model: editRate?.model_name || v.model_name,
+        p_fast: v.fast_cost,
+        p_deep: v.deep_cost,
+        p_fast_jitter: v.fast_jitter ?? 0,
+        p_deep_jitter: v.deep_jitter ?? 0,
+        p_note: v.note || '',
+      })
+      if (e) throw e
+      message.success('已保存')
+      setEditRate(null)
+      load()
+    } catch (e) {
+      message.error(e?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const totalCredits = products.reduce((s, p) => s + (Number(p.credits) || 0), 0)
+  const paidOrders = orders.filter((o) => o.status === 'paid')
+
+  const productColumns = [
+    { title: '套餐名', dataIndex: 'name', render: (v) => <Text strong>{v}</Text> },
+    {
+      title: `${unit}数`,
+      dataIndex: 'credits',
+      width: 130,
+      render: (v) => `${Number(v || 0).toLocaleString()} ${unit}`,
+    },
+    { title: '售价', dataIndex: 'price_cents', width: 120, render: (v) => yuan(v) },
+    {
+      title: '实际单价',
+      key: 'rate',
+      width: 150,
+      render: (_, r) =>
+        r.price_cents && r.credits
+          ? `¥${(Number(r.price_cents) / 100 / Number(r.credits)).toFixed(4)} / ${unit}`
+          : '—',
+    },
+    { title: '说明', dataIndex: 'note', ellipsis: true, render: (v) => v || '—' },
+    {
+      title: '状态',
+      dataIndex: 'active',
+      width: 80,
+      render: (v) => (v ? <Tag color="green">在售</Tag> : <Tag>下架</Tag>),
+    },
+    {
+      title: '操作',
+      key: 'op',
+      width: 80,
+      render: (_, r) => (
+        <Button
+          size="small"
+          type="link"
+          disabled={!isAuthor}
+          onClick={() => {
+            setEditProduct(r)
+            prodForm.setFieldsValue({
+              name: r.name,
+              credits: r.credits,
+              price_yuan: r.price_cents ? Number(r.price_cents) / 100 : null,
+              note: r.note,
+              active: r.active,
+              sort: r.sort,
+            })
+          }}
+        >
+          改价
+        </Button>
+      ),
+    },
+  ]
+
+  const rateColumns = [
+    { title: '模型', dataIndex: 'model_name', render: (v) => (v === '*' ? '默认（所有模型）' : v) },
+    { title: '极速模式', dataIndex: 'fast_cost', width: 130, render: (v) => `${v} ${unit}/次` },
+    { title: '深思模式', dataIndex: 'deep_cost', width: 130, render: (v) => `${v} ${unit}/次` },
+    {
+      title: '浮动',
+      key: 'jitter',
+      width: 120,
+      render: (_, r) => `±${r.fast_jitter ?? 0} / ±${r.deep_jitter ?? 0}`,
+    },
+    { title: '备注', dataIndex: 'note', ellipsis: true, render: (v) => v || '—' },
+    {
+      title: '操作',
+      key: 'op',
+      width: 80,
+      render: (_, r) => (
+        <Button
+          size="small"
+          type="link"
+          disabled={!isAuthor}
+          onClick={() => {
+            setEditRate(r)
+            rateForm.setFieldsValue({
+              model_name: r.model_name,
+              fast_cost: r.fast_cost,
+              deep_cost: r.deep_cost,
+              fast_jitter: r.fast_jitter,
+              deep_jitter: r.deep_jitter,
+              note: r.note,
+            })
+          }}
+        >
+          修改
+        </Button>
+      ),
+    },
+  ]
+
+  const orderColumns = [
+    { title: '订单号', dataIndex: 'order_no', width: 200, render: (v) => <Text code>{v}</Text> },
+    { title: '商品', dataIndex: 'product_name', ellipsis: true },
+    {
+      title: '类型',
+      dataIndex: 'product_type',
+      width: 100,
+      render: (v) => <Tag>{v || '—'}</Tag>,
+    },
+    { title: '金额', dataIndex: 'amount', width: 100, render: (v) => `¥ ${v}` },
+    {
+      title: '状态',
+      dataIndex: 'status',
+      width: 100,
+      render: (v) =>
+        v === 'paid' ? <Tag color="green">已支付</Tag> : v === 'closed' ? <Tag>已关闭</Tag> : <Tag color="orange">待支付</Tag>,
+    },
+    {
+      title: '下单时间',
+      dataIndex: 'created_at',
+      width: 150,
+      render: (v) => (v ? dayjs(v).format('MM-DD HH:mm') : '—'),
+    },
+  ]
+
+  return (
+    <div>
+      <StaffHeader isAuthor={!!isAuthor} title="善力与订单" subtitle="平台统一计费单位、套餐价格、订单与联系方式" />
+      <div style={{ padding: 24 }}>
+        {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} message="读取失败" description={error} />}
+        {isAuthor === false && (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 16 }}
+            message="价格与兑换比例只有作者能改"
+            description="管理员可以查看全部数据，需要调价请找作者。"
+          />
+        )}
+
+        <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
+          <Col xs={24} sm={8}>
+            <Card size="small">
+              <Statistic title="兑换比例" value={ratio || 0} suffix={`${unit} / 元`} prefix={<WalletOutlined />} />
+            </Card>
+          </Col>
+          <Col xs={24} sm={8}>
+            <Card size="small">
+              <Statistic title="在售套餐" value={products.filter((p) => p.active).length} suffix={`/ ${products.length} 个`} prefix={<ShoppingOutlined />} />
+            </Card>
+          </Col>
+          <Col xs={24} sm={8}>
+            <Card size="small">
+              <Statistic
+                title="已支付订单"
+                value={paidOrders.length}
+                suffix={`/ ${orders.length} 笔`}
+                prefix={<ThunderboltOutlined />}
+                valueStyle={{ color: '#2e7d32' }}
+              />
+            </Card>
+          </Col>
+        </Row>
+
+        <Card
+          title="计费规则与下单弹窗"
+          style={{ marginBottom: 16 }}
+          extra={
+            <Space>
+              <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+                刷新
+              </Button>
+              <Button
+                type="primary"
+                icon={<SaveOutlined />}
+                disabled={!isAuthor}
+                onClick={() => {
+                  cfgForm.setFieldsValue({
+                    credits_per_yuan: ratio,
+                    unit_name: unit,
+                    popup_title: cfg?.popup_title,
+                    popup_note: cfg?.popup_note,
+                    wechat_id: cfg?.wechat_id,
+                    qr_image_url: cfg?.qr_image_url,
+                  })
+                  setEditCfg(true)
+                }}
+              >
+                修改配置
+              </Button>
+            </Space>
+          }
+        >
+          <Descriptions size="small" column={2} bordered>
+            <Descriptions.Item label="计费单位">{unit}</Descriptions.Item>
+            <Descriptions.Item label="兑换比例">{ratio ? `1 元 = ${ratio} ${unit}` : '未设置'}</Descriptions.Item>
+            <Descriptions.Item label="下单后标题" span={2}>
+              {cfg?.popup_title || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="下单后说明" span={2}>
+              {cfg?.popup_note || '—'}
+            </Descriptions.Item>
+            <Descriptions.Item label="微信号">{cfg?.wechat_id || '未填'}</Descriptions.Item>
+            <Descriptions.Item label="二维码图片">{cfg?.qr_image_url ? '已配置' : '未配置'}</Descriptions.Item>
+          </Descriptions>
+          {cfg?.qr_image_url ? (
+            <div style={{ marginTop: 12 }}>
+              <Paragraph type="secondary" style={{ marginBottom: 6 }}>
+                下单弹窗里会显示这张图：
+              </Paragraph>
+              <img
+                src={cfg.qr_image_url}
+                alt="联系方式二维码"
+                style={{ width: 140, border: '1px solid #eee', borderRadius: 6, padding: 4 }}
+              />
+            </div>
+          ) : (
+            <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
+              还没配二维码。填一个图片直链（或上传到图床），付款下单后客户端就会弹出来。
+            </Paragraph>
+          )}
+        </Card>
+
+        <Card title="善力套餐（价格）" style={{ marginBottom: 16 }} extra={<Text type="secondary">合计上架 {totalCredits.toLocaleString()} {unit}</Text>}>
+          <Table rowKey="id" size="small" columns={productColumns} dataSource={products} pagination={false} loading={loading} scroll={{ x: 900 }} />
+        </Card>
+
+        <Card title="每个模型每次消耗" style={{ marginBottom: 16 }}>
+          <Table rowKey="model_name" size="small" columns={rateColumns} dataSource={rates} pagination={false} loading={loading} />
+        </Card>
+
+        <Card title="最近订单">{usage && <Text type="secondary">平台 7 天用量已统计</Text>}
+          <Table rowKey="id" size="small" columns={orderColumns} dataSource={orders} pagination={{ pageSize: 10 }} loading={loading} scroll={{ x: 900 }} />
+        </Card>
+
+        {/* 配置弹窗 */}
+        <Modal
+          open={editCfg}
+          title="修改计费规则与下单弹窗"
+          onCancel={() => setEditCfg(false)}
+          onOk={saveCfg}
+          confirmLoading={saving}
+          okText="保存"
+          cancelText="取消"
+          width={620}
+          destroyOnClose
+        >
+          <Form form={cfgForm} layout="vertical" style={{ marginTop: 12 }}>
+            <Space size={16} style={{ display: 'flex' }}>
+              <Form.Item name="unit_name" label="计费单位名称" style={{ flex: 1 }}>
+                <Input placeholder="善力" />
+              </Form.Item>
+              <Form.Item
+                name="credits_per_yuan"
+                label="1 元换多少（兑换比例）"
+                rules={[{ required: true, message: '请填比例' }]}
+                style={{ flex: 1 }}
+              >
+                <InputNumber min={1} step={100} style={{ width: '100%' }} />
+              </Form.Item>
+            </Space>
+            <Form.Item name="popup_title" label="下单后弹窗标题">
+              <Input placeholder="下单成功，请联系作者开通" />
+            </Form.Item>
+            <Form.Item name="popup_note" label="下单后弹窗说明">
+              <Input.TextArea rows={3} placeholder="添加微信后把订单号发过来…" />
+            </Form.Item>
+            <Space size={16} style={{ display: 'flex' }}>
+              <Form.Item name="wechat_id" label="微信号" style={{ flex: 1 }}>
+                <Input placeholder="lwl555" />
+              </Form.Item>
+              <Form.Item name="qr_image_url" label="二维码图片直链" style={{ flex: 2 }}>
+                <Input placeholder="https://.../wechat-qr.png" />
+              </Form.Item>
+            </Space>
+          </Form>
+        </Modal>
+
+        {/* 套餐改价 */}
+        <Modal
+          open={!!editProduct}
+          title={editProduct ? `改价 · ${editProduct.name}` : '新套餐'}
+          onCancel={() => setEditProduct(null)}
+          onOk={saveProduct}
+          confirmLoading={saving}
+          okText="保存"
+          cancelText="取消"
+          destroyOnClose
+        >
+          <Form form={prodForm} layout="vertical" style={{ marginTop: 12 }}>
+            <Form.Item name="name" label="套餐名" rules={[{ required: true, message: '请填名称' }]}>
+              <Input />
+            </Form.Item>
+            <Space size={16} style={{ display: 'flex' }}>
+              <Form.Item name="credits" label={`${unit}数`} rules={[{ required: true, message: '请填数量' }]} style={{ flex: 1 }}>
+                <InputNumber min={1} step={1000} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="price_yuan" label="售价（元）" rules={[{ required: true, message: '请填售价' }]} style={{ flex: 1 }}>
+                <InputNumber min={0} step={1} precision={2} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="sort" label="排序" style={{ width: 100 }}>
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Space>
+            <Form.Item name="note" label="说明">
+              <Input />
+            </Form.Item>
+            <Form.Item name="active" label="是否在售" valuePropName="checked">
+              <Select options={[{ value: true, label: '在售' }, { value: false, label: '下架' }]} />
+            </Form.Item>
+          </Form>
+        </Modal>
+
+        {/* 每次消耗 */}
+        <Modal
+          open={!!editRate}
+          title={editRate ? `修改消耗 · ${editRate.model_name === '*' ? '默认' : editRate.model_name}` : '新增消耗规则'}
+          onCancel={() => setEditRate(null)}
+          onOk={saveRate}
+          confirmLoading={saving}
+          okText="保存"
+          cancelText="取消"
+          destroyOnClose
+        >
+          <Form form={rateForm} layout="vertical" style={{ marginTop: 12 }}>
+            <Form.Item name="model_name" label="模型（* 表示默认）" rules={[{ required: true, message: '请填模型名' }]}>
+              <Input placeholder="* 或 glm-5.3-flash" disabled={!!editRate} />
+            </Form.Item>
+            <Space size={16} style={{ display: 'flex' }}>
+              <Form.Item name="fast_cost" label={`极速模式（${unit}/次）`} rules={[{ required: true, message: '请填' }]} style={{ flex: 1 }}>
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="deep_cost" label={`深思模式（${unit}/次）`} rules={[{ required: true, message: '请填' }]} style={{ flex: 1 }}>
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Space>
+            <Space size={16} style={{ display: 'flex' }}>
+              <Form.Item name="fast_jitter" label="极速浮动" style={{ flex: 1 }}>
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+              <Form.Item name="deep_jitter" label="深思浮动" style={{ flex: 1 }}>
+                <InputNumber min={0} style={{ width: '100%' }} />
+              </Form.Item>
+            </Space>
+            <Form.Item name="note" label="备注">
+              <Input />
+            </Form.Item>
+          </Form>
+        </Modal>
+      </div>
+    </div>
+  )
+}
