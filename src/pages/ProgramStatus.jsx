@@ -12,10 +12,12 @@ import {
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
+import StaffHeader from '../components/StaffHeader'
 
 /** 程序运行状态：普通用户看自己的客户端；作者/管理员看全网 */
 export default function ProgramStatus({ staff = false }) {
   const { message } = App.useApp()
+  const [isAuthor, setIsAuthor] = useState(false)
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -40,6 +42,7 @@ export default function ProgramStatus({ staff = false }) {
   }, [staff])
 
   useEffect(() => {
+    supabase.rpc('ym_is_author').then(({ data }) => setIsAuthor(data === true))
     load()
     // 状态页每 20 秒自动刷新，心跳是 30 秒一次，够用
     const timer = setInterval(load, 20000)
@@ -270,7 +273,13 @@ export default function ProgramStatus({ staff = false }) {
   ]
 
   return (
-    <div style={{ padding: 24 }}>
+    <div>
+      <StaffHeader
+        isAuthor={staff && isAuthor}
+        title={staff ? '程序运行状态' : '我的客户端运行状态'}
+        subtitle="当前谁在用、用的哪个程序、引擎在干什么"
+      />
+      <div style={{ padding: 24 }}>
       <Row gutter={16} style={{ marginBottom: 16 }}>
         <Col span={6}>
           <Card size="small">
@@ -376,6 +385,7 @@ export default function ProgramStatus({ staff = false }) {
           scroll={{ x: 1380 }}
         />
       </Card>
+      </div>
     </div>
   )
 }
