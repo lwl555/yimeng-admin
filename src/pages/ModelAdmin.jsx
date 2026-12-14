@@ -41,11 +41,8 @@ export default function ModelAdmin() {
     setLoading(true)
     setError('')
     try {
-      const { data, error: e } = await supabase
-        .from('ym_model_profiles')
-        .select('*')
-        .order('active', { ascending: false })
-        .order('created_at', { ascending: false })
+      // 直接 select 会被 RLS 挡成空数组，走作者/管理员专用出口
+      const { data, error: e } = await supabase.rpc('ym_staff_model_profiles')
       if (e) throw e
       setRows(Array.isArray(data) ? data : [])
     } catch (e) {
