@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react'
-import { Card, Table, Tag, Button, Space, Statistic, Row, Col, Alert, App, Tooltip } from 'antd'
+import { Card, Table, Tag, Button, Space, Statistic, Row, Col, Alert, App, Tooltip, Popconfirm } from 'antd'
 import {
   ReloadOutlined,
   DesktopOutlined,
@@ -7,6 +7,8 @@ import {
   CloseCircleOutlined,
   ClockCircleOutlined,
   StopOutlined,
+  DisconnectOutlined,
+  UndoOutlined,
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
@@ -36,7 +38,24 @@ export default function ProgramStatus({ staff = false }) {
 
   useEffect(() => {
     load()
+    // 状态页每 20 秒自动刷新，心跳是 30 秒一次，够用
+    const timer = setInterval(load, 20000)
+    return () => clearInterval(timer)
   }, [load])
+
+  const setRevoke = async (row, revoke) => {
+    try {
+      const { data, error: rpcError } = await supabase.rpc('ym_staff_revoke_device', {
+        p_device_id: row.device_id,
+        p_revoke: revoke,
+      })
+      if (rpcError) throw rpcError
+      message.success(data?.message || (revoke ? '已吊销' : '已恢复'))
+      load()
+    } catch (e) {
+      message.error(e?.message || '操作失败')
+    }
+  }
 
   const statusColor = {
     在线: 'green',
@@ -176,11 +195,55 @@ export default function ProgramStatus({ staff = false }) {
       render: (v) => Number(v) || 0,
     },
     {
+      title: '窗口标题',
+      dataIndex: 'window_title',
+      width: 160,
+      ellipsis: true,
+      render: (v) => v || '—',
+    },
+    {
       title: '密钥到期',
       dataIndex: 'expires_at',
       width: 150,
       render: (v) => (v ? dayjs(v).format('MM-DD HH:mm:ss') : '—'),
     },
+    ...(staff
+      ? [
+          {
+            title: '限制',
+            key: 'action',
+            width: 96,
+            fixed: 'right',
+            render: (_, r) =>
+              r.revoked ? (
+                <Popconfirm
+                  title="恢复该设备授权？"
+                  description="客户端下次心跳后即可继续使用。"
+                  okText="恢复"
+                  cancelText="取消"
+                  onConfirm={() => setRevoke(r, false)}
+                >
+                  <Button size="small" type="link" icon={<UndoOutlined />}>
+                    恢复
+                  </Button>
+                </Popconfirm>
+              ) : (
+                <Popconfirm
+                  title="吊销该设备授权？"
+                  description="客户端 30 秒内停止识别与回复，需恢复才能继续用。"
+                  okText="吊销"
+                  cancelText="取消"
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => setRevoke(r, true)}
+                >
+                  <Button size="small" type="link" danger icon={<DisconnectOutlined />}>
+                    吊销
+                  </Button>
+                </Popconfirm>
+              ),
+          },
+        ]
+      : []),
   ]
 
   return (
