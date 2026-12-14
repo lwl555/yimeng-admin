@@ -120,9 +120,10 @@ export default function ProgramStatus({ staff = false }) {
     {
       title: '设备',
       dataIndex: 'device_id',
+      width: 130,
       render: (v, r) => (
         <Tooltip title={v || ''}>
-          <span style={{ fontFamily: 'monospace', fontSize: 12 }}>
+          <span style={{ fontFamily: 'monospace', fontSize: 12, whiteSpace: 'nowrap' }}>
             {(v || '—').slice(0, 12)}
           </span>
         </Tooltip>
@@ -320,8 +321,9 @@ export default function ProgramStatus({ staff = false }) {
           columns={columns}
           dataSource={rows}
           loading={loading}
-          pagination={false}
+          pagination={{ pageSize: 20, size: 'small', showSizeChanger: false }}
           size="small"
+          scroll={{ x: 1380 }}
         />
       </Card>
     </div>
