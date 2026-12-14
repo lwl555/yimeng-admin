@@ -1,5 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react'
-import { Card, Table, Tag, Button, Space, Statistic, Row, Col, Alert, App, Tooltip, Popconfirm } from 'antd'
+import React, { useEffect, useMemo, useState, useCallback } from 'react'
+import { Card, Table, Tag, Button, Space, Statistic, Row, Col, Alert, App, Tooltip, Popconfirm, Segmented, Input } from 'antd'
 import {
   ReloadOutlined,
   DesktopOutlined,
@@ -19,6 +19,9 @@ export default function ProgramStatus({ staff = false }) {
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // 默认只看最近 24 小时：这张表被多个产品共用，全量有几百条历史设备
+  const [scope, setScope] = useState('recent')
+  const [keyword, setKeyword] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -94,6 +97,25 @@ export default function ProgramStatus({ staff = false }) {
     if (sec < 86400) return `${Math.floor(sec / 3600)} 小时前`
     return `${Math.floor(sec / 86400)} 天前`
   }
+
+  // 列表过滤：默认只留最近 24 小时有动静的，避免几百条历史设备把当前在线挤下去
+  const visible = useMemo(() => {
+    const dayAgo = Date.now() - 24 * 3600 * 1000
+    let list = rows
+    if (scope === 'online') list = list.filter((r) => r.status === '在线')
+    else if (scope === 'recent')
+      list = list.filter((r) => r.last_seen_at && new Date(r.last_seen_at).getTime() >= dayAgo)
+    else if (scope === 'revoked') list = list.filter((r) => r.revoked)
+    const kw = keyword.trim().toLowerCase()
+    if (kw) {
+      list = list.filter((r) =>
+        [r.email, r.nickname, r.device_id, r.device_hint, r.window_title, r.last_action]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(kw)),
+      )
+    }
+    return list
+  }, [rows, scope, keyword])
 
   const online = rows.filter((r) => r.status === '在线').length
   const offline = rows.filter((r) => r.status === '离线').length
@@ -293,9 +315,28 @@ export default function ProgramStatus({ staff = false }) {
       <Card
         title={staff ? '全网客户端运行状态' : '我的客户端运行状态'}
         extra={
-          <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
-            刷新
-          </Button>
+          <Space>
+            <Segmented
+              value={scope}
+              onChange={setScope}
+              options={[
+                { label: '最近24小时', value: 'recent' },
+                { label: '在线', value: 'online' },
+                { label: '已吊销', value: 'revoked' },
+                { label: '全部', value: 'all' },
+              ]}
+            />
+            <Input
+              allowClear
+              placeholder="搜账号 / 设备 / 窗口"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              style={{ width: 190 }}
+            />
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+              刷新
+            </Button>
+          </Space>
         }
       >
         {error && (
@@ -316,10 +357,19 @@ export default function ProgramStatus({ staff = false }) {
             description="在客户端登录并启动引擎后，这里会显示设备、在线状态、当前应用、引擎阶段、最后动作/错误和心跳记录。"
           />
         )}
+        {!error && rows.length > 0 && visible.length === 0 && (
+          <Alert
+            type="info"
+            showIcon
+            message="当前筛选没有记录"
+            description={`共 ${rows.length} 条设备记录，切到「全部」可以看到历史设备。`}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         <Table
           rowKey={(r) => `${r.device_id || 'x'}-${r.issued_at || ''}`}
           columns={columns}
-          dataSource={rows}
+          dataSource={visible}
           loading={loading}
           pagination={{ pageSize: 20, size: 'small', showSizeChanger: false }}
           size="small"
