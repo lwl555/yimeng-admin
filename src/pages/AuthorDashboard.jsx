@@ -30,6 +30,8 @@ import {
   TeamOutlined,
   ThunderboltOutlined,
   DesktopOutlined,
+  ApiOutlined,
+  WalletOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
@@ -476,6 +478,14 @@ export default function AuthorDashboard() {
           </div>
         </Space>
         <Space>
+          <Button icon={<WalletOutlined />} onClick={() => navigate('/author/credits')}>
+            善力与订单
+          </Button>
+          {isAuthor && (
+            <Button icon={<ApiOutlined />} onClick={() => navigate('/author/models')}>
+              模型管理
+            </Button>
+          )}
           <Button
             icon={<DesktopOutlined />}
             onClick={() => navigate('/author/program-status')}
