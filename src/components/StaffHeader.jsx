@@ -21,7 +21,7 @@ export default function StaffHeader({ isAuthor = false, title = '', subtitle = '
 
   const nav = [
     { key: '/author', label: '用户管理', icon: <TeamOutlined />, show: true },
-    { key: '/author/models', label: '模型管理', icon: <ApiOutlined />, show: isAuthor },
+    { key: '/author/models', label: '模型管理', icon: <ApiOutlined />, show: true },
     { key: '/author/credits', label: '善力与订单', icon: <ThunderboltOutlined />, show: true },
     { key: '/author/program-status', label: '运行状态', icon: <DesktopOutlined />, show: true },
   ]
