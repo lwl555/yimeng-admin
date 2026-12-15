@@ -49,6 +49,8 @@ const ROLE_COLOR = { author: 'gold', admin: 'blue', user: 'default' }
 export default function ComputePanel({ isAuthor = false }) {
   const { message } = AntApp.useApp()
   const [me, setMe] = useState(null)
+  // 2026-12-15：作者与管理员(staff)都能改全局善力包（与后端 ym_credits_product_* / ym_credits_rate_set 的 staff 权限一致）
+  const isStaff = isAuthor || me?.role === 'author' || me?.role === 'admin'
   const [uid, setUid] = useState(null)
   const [users, setUsers] = useState([])
   const [codes, setCodes] = useState([])
@@ -422,7 +424,7 @@ export default function ComputePanel({ isAuthor = false }) {
         <Switch
           size="small"
           checked={v !== false}
-          disabled={!isAuthor && (!row.owner_id || row.owner_id !== uid)}
+          disabled={!isStaff && (!row.owner_id || row.owner_id !== uid)}
           onChange={(x) => toggleProduct(row, x)}
         />
       ),
@@ -431,10 +433,10 @@ export default function ComputePanel({ isAuthor = false }) {
       title: '操作',
       width: 110,
       render: (_, row) => {
-        const editable = isAuthor || (row.owner_id && row.owner_id === uid)
+        const editable = isStaff || (row.owner_id && row.owner_id === uid)
         return (
           <Space size={4}>
-            <Tooltip title={editable ? '' : '全局套餐只有作者能改'}>
+            <Tooltip title={editable ? '' : '全局套餐仅作者 / 管理员可改'}>
               <Button
                 size="small"
                 icon={<EditOutlined />}
