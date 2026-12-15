@@ -481,11 +481,9 @@ export default function AuthorDashboard() {
           <Button icon={<WalletOutlined />} onClick={() => navigate('/author/credits')}>
             善力与订单
           </Button>
-          {isAuthor && (
-            <Button icon={<ApiOutlined />} onClick={() => navigate('/author/models')}>
-              模型管理
-            </Button>
-          )}
+          <Button icon={<ApiOutlined />} onClick={() => navigate('/author/models')}>
+            模型管理
+          </Button>
           <Button
             icon={<DesktopOutlined />}
             onClick={() => navigate('/author/program-status')}
@@ -654,13 +652,13 @@ export default function AuthorDashboard() {
                   />
                 ),
               },
+                  ]
+                : []),
               {
                 key: 'pricing',
                 label: '定价管理',
                 children: <PricingPanel />,
               },
-                  ]
-                : []),
               {
                 key: 'compute',
                 label: '算力与额度',
