@@ -205,16 +205,24 @@ export default function ComputePanel({ isAuthor = false }) {
   }
 
   const removeProduct = async (row) => {
-    const { error } = await supabase.from('ym_compute_products').delete().eq('id', row.id)
-    if (error) return message.error('删除失败：' + error.message)
-    message.success('已删除')
-    loadProducts()
+    try {
+      const { error } = await supabase.rpc('ym_credits_product_delete', { p_id: row.id })
+      if (error) throw error
+      message.success('已删除')
+      loadProducts()
+    } catch (e) {
+      message.error('删除失败：' + (e?.message || e))
+    }
   }
 
   const toggleProduct = async (row, active) => {
-    const { error } = await supabase.from('ym_compute_products').update({ active }).eq('id', row.id)
-    if (error) return message.error('保存失败：' + error.message)
-    loadProducts()
+    try {
+      const { error } = await supabase.rpc('ym_credits_product_upsert', { p_id: row.id, p_active: active })
+      if (error) throw error
+      loadProducts()
+    } catch (e) {
+      message.error('保存失败：' + (e?.message || e))
+    }
   }
 
   const openProduct = (row) => {
@@ -223,30 +231,27 @@ export default function ComputePanel({ isAuthor = false }) {
 
   const saveProduct = async () => {
     const v = await prodForm.validateFields()
-    const payload = {
-      name: String(v.name || '').trim(),
-      credits: Number(v.credits),
-      price_cents: v.price_yuan ? Math.round(Number(v.price_yuan) * 100) : null,
-      note: v.note || null,
-      sort: Number(v.sort) || 0,
-      active: v.active !== false,
-      updated_by: (await supabase.auth.getUser()).data?.user?.id || null,
-      updated_at: new Date().toISOString(),
+    const name = String(v.name || '').trim()
+    const credits = Number(v.credits)
+    if (!name || !credits) return message.warning('名称和算力数量要填')
+    try {
+      // 走 RPC：作者与管理员都能改（staff 校验在数据库里）
+      const { error } = await supabase.rpc('ym_credits_product_upsert', {
+        p_id: prod.row ? prod.row.id : null,
+        p_name: name,
+        p_credits: credits,
+        p_price_cents: v.price_yuan ? Math.round(Number(v.price_yuan) * 100) : null,
+        p_note: v.note || '',
+        p_active: v.active !== false,
+        p_sort: Number(v.sort) || 0,
+      })
+      if (error) throw error
+      message.success('已保存')
+      setProd({ open: false, row: null })
+      loadProducts()
+    } catch (e) {
+      message.error('保存失败：' + (e?.message || e))
     }
-    if (!payload.name || !payload.credits) return message.warning('名称和算力数量要填')
-    let error = null
-    if (prod.row) {
-      ;({ error } = await supabase.from('ym_compute_products').update(payload).eq('id', prod.row.id))
-    } else {
-      const uid = (await supabase.auth.getUser()).data?.user?.id || null
-      ;({ error } = await supabase
-        .from('ym_compute_products')
-        .insert({ ...payload, owner_id: isAuthor ? null : uid }))
-    }
-    if (error) return message.error('保存失败：' + error.message)
-    message.success('已保存')
-    setProd({ open: false, row: null })
-    loadProducts()
   }
 
   const saveSupport = async () => {
@@ -270,8 +275,9 @@ export default function ComputePanel({ isAuthor = false }) {
 
   const renew = async (row) => {
     try {
-      const res = await userAdmin('renew_plan', { user_id: row.id, days: 30 })
-      message.success(res.message || '已续费 30 天')
+      const { data, error } = await supabase.rpc('ym_renew_plan', { p_target: row.id, p_days: 30 })
+      if (error) throw error
+      message.success(data ? `已续费 30 天，到期日 ${dayjs(data).format('YYYY-MM-DD')}` : '作者账号不需要续费')
       loadUsers()
       loadMe()
     } catch (e) {
