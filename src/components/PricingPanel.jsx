@@ -1,10 +1,20 @@
-// 定价管理 —— 只在作者后台出现
-//
-// 数据库层已经用 RLS 限制「只有作者能写 ym_plans」，
-// 即使管理员绕过界面直接调接口也会被拒。
+// 定价管理 —— 作者与管理员都可自由调整（数据库 RPC ym_plan_upsert / ym_plan_delete 校验 staff）
 import React, { useCallback, useEffect, useState } from 'react'
-import { Alert, App, Button, Card, Form, Input, InputNumber, Space, Table, Tag, Typography } from 'antd'
-import { SaveOutlined, ReloadOutlined } from '@ant-design/icons'
+import {
+  Alert,
+  App,
+  Button,
+  Card,
+  Input,
+  InputNumber,
+  Popconfirm,
+  Space,
+  Switch,
+  Table,
+  Tag,
+  Typography,
+} from 'antd'
+import { SaveOutlined, ReloadOutlined, PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import { supabase } from '../lib/supabase'
 
 const { Text } = Typography
@@ -15,7 +25,7 @@ export default function PricingPanel() {
   const [loading, setLoading] = useState(true)
   const [savingId, setSavingId] = useState(null)
   const [draft, setDraft] = useState({})
-  const [form] = Form.useForm()
+  const [creating, setCreating] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -30,37 +40,75 @@ export default function PricingPanel() {
   }, [load])
 
   const edit = (row) => {
-    setDraft((prev) => ({ ...prev, [row.id]: { ...row, featuresText: (row.features || []).join('\n') } }))
+    setDraft((prev) => ({
+      ...prev,
+      [row.id]: {
+        ...row,
+        featuresText: (row.features || []).join('\n'),
+        isNew: false,
+      },
+    }))
+  }
+
+  const startCreate = () => {
+    const tmpId = `__new_${Date.now()}`
+    setCreating(tmpId)
+    setDraft((prev) => ({
+      ...prev,
+      [tmpId]: {
+        id: null,
+        name: '',
+        price: 19.9,
+        days: 30,
+        points: 0,
+        featuresText: '',
+        recommended: false,
+        active: true,
+        sort: (rows.reduce((m, r) => Math.max(m, Number(r.sort) || 0), 0) || 0) + 1,
+        isNew: true,
+      },
+    }))
   }
 
   const patch = (id, key, value) => {
     setDraft((prev) => ({ ...prev, [id]: { ...prev[id], [key]: value } }))
   }
 
-  const save = async (row) => {
-    const d = draft[row.id]
+  const dropDraft = (id) => {
+    setDraft((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    if (id === creating) setCreating(null)
+  }
+
+  const save = async (rowId) => {
+    const d = draft[rowId]
     if (!d) return
-    setSavingId(row.id)
+    if (!String(d.name || '').trim()) {
+      message.warning('请填套餐名称')
+      return
+    }
+    setSavingId(rowId)
     try {
-      const { error } = await supabase
-        .from('ym_plans')
-        .update({
-          name: d.name,
-          price: Number(d.price),
-          days: Number(d.days),
-          features: String(d.featuresText || '')
-            .split('\n')
-            .map((s) => s.trim())
-            .filter(Boolean),
-        })
-        .eq('id', row.id)
+      const { error } = await supabase.rpc('ym_plan_upsert', {
+        p_id: d.id || null,
+        p_name: String(d.name).trim(),
+        p_price: Number(d.price) || 0,
+        p_days: Number(d.days) || 30,
+        p_points: Number(d.points) || 0,
+        p_features: String(d.featuresText || '')
+          .split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        p_recommended: !!d.recommended,
+        p_active: !!d.active,
+        p_sort: Number(d.sort) || 0,
+      })
       if (error) throw error
       message.success('已保存')
-      setDraft((prev) => {
-        const next = { ...prev }
-        delete next[row.id]
-        return next
-      })
+      dropDraft(rowId)
       load()
     } catch (e) {
       message.error(e.message || '保存失败')
@@ -69,14 +117,75 @@ export default function PricingPanel() {
     }
   }
 
+  const toggleActive = async (row, active) => {
+    try {
+      const { error } = await supabase.rpc('ym_plan_upsert', { p_id: row.id, p_active: active })
+      if (error) throw error
+      message.success(active ? '已上架' : '已下架')
+      load()
+    } catch (e) {
+      message.error(e.message || '操作失败')
+    }
+  }
+
+  const toggleRecommended = async (row, recommended) => {
+    try {
+      const { error } = await supabase.rpc('ym_plan_upsert', { p_id: row.id, p_recommended: recommended })
+      if (error) throw error
+      message.success(recommended ? '已设为推荐' : '已取消推荐')
+      load()
+    } catch (e) {
+      message.error(e.message || '操作失败')
+    }
+  }
+
+  const remove = async (row) => {
+    try {
+      const { error } = await supabase.rpc('ym_plan_delete', { p_id: row.id })
+      if (error) throw error
+      message.success('已删除')
+      load()
+    } catch (e) {
+      message.error(e.message || '删除失败')
+    }
+  }
+
+  const dataSource = [
+    ...rows.map((r) => ({ ...r, __rowKey: r.id, ...(draft[r.id] || {}) })),
+    ...Object.entries(draft)
+      .filter(([k]) => k.startsWith('__new_'))
+      .map(([k, d]) => ({ id: null, __rowKey: k, __new: true, ...d })),
+  ]
+
   const columns = [
-    { title: '套餐', dataIndex: 'name', width: 150 },
+    {
+      title: '套餐名',
+      dataIndex: 'name',
+      width: 170,
+      render: (v, row) => {
+        const d = draft[row.__rowKey]
+        if (!d) return <Text strong>{v}</Text>
+        return (
+          <Input
+            value={d.name}
+            placeholder="套餐名称"
+            onChange={(e) => patch(row.__rowKey, 'name', e.target.value)}
+          />
+        )
+      },
+    },
+    {
+      title: '套餐 ID',
+      dataIndex: 'id',
+      width: 110,
+      render: (v, row) => (row.__new ? <Tag>新建</Tag> : <Text code style={{ fontSize: 11 }}>{v}</Text>),
+    },
     {
       title: '价格（元/期）',
       dataIndex: 'price',
-      width: 160,
+      width: 140,
       render: (v, row) => {
-        const d = draft[row.id]
+        const d = draft[row.__rowKey]
         if (!d) return <Text strong>¥{v}</Text>
         return (
           <InputNumber
@@ -84,7 +193,7 @@ export default function PricingPanel() {
             step={0.1}
             precision={2}
             value={d.price}
-            onChange={(val) => patch(row.id, 'price', val)}
+            onChange={(val) => patch(row.__rowKey, 'price', val)}
             style={{ width: '100%' }}
           />
         )
@@ -93,26 +202,43 @@ export default function PricingPanel() {
     {
       title: '周期（天）',
       dataIndex: 'days',
-      width: 120,
+      width: 110,
       render: (v, row) => {
-        const d = draft[row.id]
+        const d = draft[row.__rowKey]
         if (!d) return <Text>{v} 天</Text>
         return (
           <InputNumber
             min={1}
             max={3650}
             value={d.days}
-            onChange={(val) => patch(row.id, 'days', val)}
+            onChange={(val) => patch(row.__rowKey, 'days', val)}
             style={{ width: '100%' }}
           />
         )
       },
     },
     {
-      title: '包含内容',
+      title: '赠送点数',
+      dataIndex: 'points',
+      width: 110,
+      render: (v, row) => {
+        const d = draft[row.__rowKey]
+        if (!d) return <Text>{v ?? 0}</Text>
+        return (
+          <InputNumber
+            min={0}
+            value={d.points}
+            onChange={(val) => patch(row.__rowKey, 'points', val)}
+            style={{ width: '100%' }}
+          />
+        )
+      },
+    },
+    {
+      title: '包含内容（每行一条）',
       dataIndex: 'features',
       render: (v, row) => {
-        const d = draft[row.id]
+        const d = draft[row.__rowKey]
         if (!d) {
           return (
             <Space direction="vertical" size={0}>
@@ -128,51 +254,114 @@ export default function PricingPanel() {
           <Input.TextArea
             rows={5}
             value={d.featuresText}
-            onChange={(e) => patch(row.id, 'featuresText', e.target.value)}
+            onChange={(e) => patch(row.__rowKey, 'featuresText', e.target.value)}
             placeholder="每行一条"
           />
         )
       },
     },
     {
+      title: '排序',
+      dataIndex: 'sort',
+      width: 90,
+      render: (v, row) => {
+        const d = draft[row.__rowKey]
+        if (!d) return <Text>{v ?? 0}</Text>
+        return (
+          <InputNumber
+            min={0}
+            value={d.sort}
+            onChange={(val) => patch(row.__rowKey, 'sort', val)}
+            style={{ width: '100%' }}
+          />
+        )
+      },
+    },
+    {
+      title: '推荐',
+      dataIndex: 'recommended',
+      width: 80,
+      render: (v, row) => {
+        const d = draft[row.__rowKey]
+        if (d) {
+          return <Switch size="small" checked={!!d.recommended} onChange={(val) => patch(row.__rowKey, 'recommended', val)} />
+        }
+        return <Switch size="small" checked={!!v} onChange={(val) => toggleRecommended(row, val)} />
+      },
+    },
+    {
       title: '状态',
       dataIndex: 'active',
-      width: 90,
-      render: (v) => (v ? <Tag color="green">上架</Tag> : <Tag>下架</Tag>),
+      width: 100,
+      render: (v, row) => {
+        const d = draft[row.__rowKey]
+        if (d) {
+          return (
+            <Space size={4}>
+              <Switch
+                size="small"
+                checked={!!d.active}
+                checkedChildren="上架"
+                unCheckedChildren="下架"
+                onChange={(val) => patch(row.__rowKey, 'active', val)}
+              />
+            </Space>
+          )
+        }
+        return (
+          <Space size={4}>
+            <Switch
+              size="small"
+              checked={!!v}
+              checkedChildren="上架"
+              unCheckedChildren="下架"
+              onChange={(val) => toggleActive(row, val)}
+            />
+            {v ? <Tag color="green">在售</Tag> : <Tag>下架</Tag>}
+          </Space>
+        )
+      },
     },
     {
       title: '操作',
-      width: 150,
+      width: 190,
+      fixed: 'right',
       render: (_, row) => {
-        const editing = Boolean(draft[row.id])
-        return editing ? (
+        const d = draft[row.__rowKey]
+        if (d) {
+          return (
+            <Space size={4}>
+              <Button
+                size="small"
+                type="primary"
+                icon={<SaveOutlined />}
+                loading={savingId === row.__rowKey}
+                onClick={() => save(row.__rowKey)}
+              >
+                保存
+              </Button>
+              <Button size="small" onClick={() => dropDraft(row.__rowKey)}>
+                取消
+              </Button>
+            </Space>
+          )
+        }
+        return (
           <Space size={4}>
-            <Button
-              size="small"
-              type="primary"
-              icon={<SaveOutlined />}
-              loading={savingId === row.id}
-              onClick={() => save(row)}
-            >
-              保存
+            <Button size="small" onClick={() => edit(row)}>
+              修改
             </Button>
-            <Button
-              size="small"
-              onClick={() =>
-                setDraft((prev) => {
-                  const next = { ...prev }
-                  delete next[row.id]
-                  return next
-                })
-              }
+            <Popconfirm
+              title="删除这个套餐？"
+              description="删除后客户端套餐页不再显示；已购买用户的到期时间不受影响。"
+              okText="删除"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => remove(row)}
             >
-              取消
-            </Button>
+              <Button size="small" danger icon={<DeleteOutlined />} />
+            </Popconfirm>
           </Space>
-        ) : (
-          <Button size="small" onClick={() => edit(row)}>
-            修改
-          </Button>
         )
       },
     },
@@ -183,32 +372,36 @@ export default function PricingPanel() {
       <Alert
         type="info"
         showIcon
-        message="定价只有作者能改"
+        message="作者与管理员都能自由调整套餐（新增 / 改价 / 周期 / 内容 / 上下架 / 推荐 / 排序 / 删除）"
         description={
           <Text type="secondary" style={{ fontSize: 12 }}>
-            数据库层已限定：只有作者账号能写这张表，管理员即使绕过界面直接调接口也会被拒绝。
-            改完价格后，客户端「服务订阅」页和续费弹窗会同步显示新价格。
+            保存后客户端「服务订阅」页和续费弹窗会同步显示新价格；每次变更都会写入审计日志。
           </Text>
         }
       />
 
       <Card
         size="small"
-        title="当前套餐"
+        title={`当前套餐（${rows.length}）`}
         extra={
-          <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
-            刷新
-          </Button>
+          <Space>
+            <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+              刷新
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={startCreate}>
+              新增套餐
+            </Button>
+          </Space>
         }
       >
         <Table
-          rowKey="id"
+          rowKey="__rowKey"
           size="small"
           loading={loading}
           columns={columns}
-          dataSource={rows}
+          dataSource={dataSource}
           pagination={false}
-          scroll={{ x: 900 }}
+          scroll={{ x: 1350 }}
         />
       </Card>
 
