@@ -18,6 +18,7 @@ import {
   Space,
   Popconfirm,
   Divider,
+  Typography,
 } from 'antd'
 import {
   ApiOutlined,
@@ -26,8 +27,13 @@ import {
   ReloadOutlined,
   KeyOutlined,
   ThunderboltOutlined,
+  HistoryOutlined,
+  PoweroffOutlined,
 } from '@ant-design/icons'
+import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
+
+const { Text } = Typography
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || 'https://wcnssyiqitugqfmcbdhe.supabase.co'
 const SUPABASE_ANON = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
@@ -51,7 +57,7 @@ const TEXT_MODELS = [
   { label: 'DeepSeek Reasoner', value: 'deepseek-reasoner' },
 ]
 
-/** 统一调用 model-admin 云函数（自动带作者 access_token） */
+/** 统一调用 model-admin 云函数（自动带当前 access_token） */
 async function callAdmin(payload) {
   const { data } = await supabase.auth.getSession()
   const token = data?.session?.access_token
@@ -83,15 +89,24 @@ export default function ModelServicePanel() {
   const [stats, setStats] = useState({ issued_24h: 0 })
   const [leases, setLeases] = useState([])
   const [leaseLoading, setLeaseLoading] = useState(false)
-  // 与服务端 model-admin 一致：仅作者可改全局配置/一键吊销；管理员只读配置并可吊销单个用户
-  const [isAuthor, setIsAuthor] = useState(false)
+  // 服务端 model-admin：作者/管理员都能改全局配置；一键吊销仅作者
+  const [role, setRole] = useState(null)
+  const [toggling, setToggling] = useState(false)
+
+  const [history, setHistory] = useState([])
+  const [histLoading, setHistLoading] = useState(false)
+  const [histError, setHistError] = useState('')
+  const [rolling, setRolling] = useState(null)
+
+  const isAuthor = role === 'author'
+  const isStaff = role === 'author' || role === 'admin'
 
   useEffect(() => {
     let cancelled = false
     supabase
       .rpc('ym_role')
       .then(({ data, error }) => {
-        if (!cancelled && !error) setIsAuthor(data === 'author')
+        if (!cancelled && !error) setRole(data || 'user')
       })
       .catch(() => {})
     return () => {
@@ -135,14 +150,30 @@ export default function ModelServicePanel() {
     }
   }, [message])
 
+  const loadHistory = useCallback(async () => {
+    setHistLoading(true)
+    setHistError('')
+    try {
+      const { data, error: e } = await supabase.rpc('ym_model_config_history', { p_limit: 100 })
+      if (e) throw e
+      setHistory(Array.isArray(data) ? data : [])
+    } catch (e) {
+      setHistError(e?.message || String(e))
+      setHistory([])
+    } finally {
+      setHistLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     loadConfig()
     loadLeases()
-  }, [loadConfig, loadLeases])
+    loadHistory()
+  }, [loadConfig, loadLeases, loadHistory])
 
   const save = async () => {
-    if (!isAuthor) {
-      message.warning('仅作者可以修改全局模型配置')
+    if (!isStaff) {
+      message.warning('仅作者与管理员可以修改全局模型配置')
       return
     }
     let values
@@ -169,10 +200,49 @@ export default function ModelServicePanel() {
       form.setFieldValue('api_key', '')
       await loadConfig()
       await loadLeases()
+      await loadHistory()
     } catch (e) {
       message.error('保存失败：' + (e?.message || e))
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** 一键上线 / 下线全局模型服务（不用改表单其它字段） */
+  const toggleEnabled = async () => {
+    if (!isStaff || !config) return
+    const next = !config.enabled
+    setToggling(true)
+    try {
+      const res = await callAdmin({ action: 'update', enabled: next })
+      message.success(next ? '模型服务已上线' : '模型服务已下线，所有客户端将无法获取密钥')
+      await loadConfig()
+      await loadLeases()
+      await loadHistory()
+    } catch (e) {
+      message.error('操作失败：' + (e?.message || e))
+    } finally {
+      setToggling(false)
+    }
+  }
+
+  /** 回滚到历史配置：p_enabled 控制回滚后是上线还是下线 */
+  const rollback = async (h, enabled) => {
+    setRolling(`h-${h.id}-${enabled}`)
+    try {
+      const { data, error: e } = await supabase.rpc('ym_model_config_rollback', {
+        p_history_id: h.id,
+        p_enabled: enabled,
+      })
+      if (e) throw e
+      message.success(data?.message || '已回滚')
+      await loadConfig()
+      await loadLeases()
+      await loadHistory()
+    } catch (e) {
+      message.error('回滚失败：' + (e?.message || e))
+    } finally {
+      setRolling(null)
     }
   }
 
@@ -216,6 +286,7 @@ export default function ModelServicePanel() {
       message.success(res.message || '已吊销')
       await loadConfig()
       await loadLeases()
+      await loadHistory()
     } catch (e) {
       message.error('吊销失败：' + (e?.message || e))
     }
@@ -277,6 +348,125 @@ export default function ModelServicePanel() {
     },
   ]
 
+  const historyColumns = [
+    {
+      title: '版本',
+      dataIndex: 'config_version',
+      width: 70,
+      render: (v) => <Tag color="processing">v{v ?? '-'}</Tag>,
+    },
+    {
+      title: '时间',
+      dataIndex: 'created_at',
+      width: 150,
+      render: (v) => (v ? dayjs(v).format('MM-DD HH:mm:ss') : '—'),
+    },
+    {
+      title: '操作',
+      dataIndex: 'change_kind',
+      width: 110,
+      render: (v, r) => {
+        const color =
+          v === '回滚' ? 'purple' : v === '换密钥' ? 'red' : v === '启用' ? 'green' : v === '停用' ? 'default' : 'blue'
+        return (
+          <Space direction="vertical" size={0}>
+            <Tag color={color}>{v || '修改'}</Tag>
+            {r.action === 'rollback' && (
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                回滚自历史
+              </Text>
+            )}
+          </Space>
+        )
+      },
+    },
+    {
+      title: '接口 / 模型',
+      key: 'cfg',
+      render: (_, r) => (
+        <div style={{ fontSize: 12 }}>
+          <div>{r.base_url || '—'}</div>
+          <div style={{ color: '#8a94a6' }}>
+            {(r.vision_model || '—') + ' / ' + (r.text_model || '—')}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: '密钥',
+      dataIndex: 'api_key_masked',
+      width: 150,
+      render: (v, r) => (r.has_key ? <Text code>{v}</Text> : <Tag color="warning">未配置</Tag>),
+    },
+    {
+      title: '租约/心跳/断连',
+      key: 'params',
+      width: 150,
+      render: (_, r) => (
+        <span style={{ fontSize: 12, color: '#8a94a6' }}>
+          {r.lease_minutes ?? '-'} 分 / {r.heartbeat_seconds ?? '-'}s / {r.offline_grace_seconds ?? '-'}s
+        </span>
+      ),
+    },
+    {
+      title: '当时开关',
+      dataIndex: 'enabled',
+      width: 90,
+      render: (v) => (v ? <Tag color="success">启用</Tag> : <Tag color="error">关闭</Tag>),
+    },
+    {
+      title: '操作者',
+      key: 'actor',
+      width: 140,
+      ellipsis: true,
+      render: (_, r) => <span style={{ fontSize: 12 }}>{r.actor_email || r.actor_role || '—'}</span>,
+    },
+    {
+      title: '回滚',
+      key: 'rollback',
+      width: 190,
+      render: (_, r) => (
+        <Space size={4} wrap>
+          <Popconfirm
+            title={`回滚到 v${r.config_version} 并上线？`}
+            description="会覆盖当前接口/模型/密钥等参数，所有客户端约 1 分钟内自动换新。"
+            okText="回滚并上线"
+            cancelText="取消"
+            onConfirm={() => rollback(r, true)}
+            disabled={!isStaff || !r.has_key}
+          >
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              icon={<HistoryOutlined />}
+              loading={rolling === `h-${r.id}-true`}
+              disabled={!isStaff || !r.has_key}
+            >
+              恢复上线
+            </Button>
+          </Popconfirm>
+          <Popconfirm
+            title={`回滚到 v${r.config_version} 并下线？`}
+            description="回滚参数后把模型服务置于关闭状态。"
+            okText="回滚并下线"
+            cancelText="取消"
+            onConfirm={() => rollback(r, false)}
+            disabled={!isStaff}
+          >
+            <Button
+              size="small"
+              loading={rolling === `h-${r.id}-false`}
+              disabled={!isStaff}
+            >
+              下线
+            </Button>
+          </Popconfirm>
+        </Space>
+      ),
+    },
+  ]
+
   return (
     <>
       <Alert
@@ -293,9 +483,42 @@ export default function ModelServicePanel() {
         variant="borderless"
         loading={loading}
         extra={
-          <Button size="small" icon={<ReloadOutlined />} onClick={loadConfig}>
-            刷新
-          </Button>
+          <Space>
+            <Popconfirm
+              title={config?.enabled ? '下线全局模型服务？' : '上线全局模型服务？'}
+              description={
+                config?.enabled
+                  ? '下线后所有客户端立即无法获取新密钥。'
+                  : '上线后客户端可正常申请密钥并连接模型服务。'
+              }
+              okText={config?.enabled ? '确认下线' : '确认上线'}
+              cancelText="取消"
+              okButtonProps={{ danger: !!config?.enabled }}
+              onConfirm={toggleEnabled}
+              disabled={!isStaff || !config}
+            >
+              <Button
+                size="small"
+                danger={!!config?.enabled}
+                icon={<PoweroffOutlined />}
+                loading={toggling}
+                disabled={!isStaff || !config}
+              >
+                {config?.enabled ? '立即下线' : '立即上线'}
+              </Button>
+            </Popconfirm>
+            <Button
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={() => {
+                loadConfig()
+                loadLeases()
+                loadHistory()
+              }}
+            >
+              刷新
+            </Button>
+          </Space>
         }
       >
         <Descriptions column={{ xs: 1, sm: 2, lg: 4 }} size="small">
@@ -338,145 +561,179 @@ export default function ModelServicePanel() {
         </Descriptions>
       </Card>
 
-      {isAuthor ? (
-      <Form form={form} layout="vertical" style={{ marginTop: 18 }}>
-        <Row gutter={18}>
-          <Col xs={24} lg={12}>
-            <Card title="模型接口" variant="borderless">
-              <Form.Item
-                name="base_url"
-                label="接口地址"
-                extra="OpenAI 兼容端点，末尾不带斜杠"
-              >
-                <Input placeholder={ARK_BASE} />
-              </Form.Item>
-              <Form.Item
-                name="vision_model"
-                label="视觉模型（看屏幕、识别未读）"
-                extra="可以直接填任何模型名，不限于下拉里的候选"
-              >
-                <AutoComplete
-                  options={VISION_MODELS}
-                  placeholder="例如 doubao-seed-2-0-lite-260428"
-                  filterOption={(input, option) =>
-                    String(option?.value || '')
-                      .toLowerCase()
-                      .includes(String(input || '').toLowerCase()) ||
-                    String(option?.label || '').includes(String(input || ''))
-                  }
-                />
-              </Form.Item>
-              <Form.Item
-                name="text_model"
-                label="文本模型（生成回复）"
-                extra="可以直接填任何模型名，不限于下拉里的候选"
-              >
-                <AutoComplete
-                  options={TEXT_MODELS}
-                  placeholder="例如 doubao-seed-1-6-251015"
-                  filterOption={(input, option) =>
-                    String(option?.value || '')
-                      .toLowerCase()
-                      .includes(String(input || '').toLowerCase()) ||
-                    String(option?.label || '').includes(String(input || ''))
-                  }
-                />
-              </Form.Item>
-            </Card>
-          </Col>
+      {isStaff ? (
+        <Form form={form} layout="vertical" style={{ marginTop: 18 }}>
+          <Row gutter={18}>
+            <Col xs={24} lg={12}>
+              <Card title="模型接口" variant="borderless">
+                <Form.Item
+                  name="base_url"
+                  label="接口地址"
+                  extra="OpenAI 兼容端点，末尾不带斜杠"
+                >
+                  <Input placeholder={ARK_BASE} />
+                </Form.Item>
+                <Form.Item
+                  name="vision_model"
+                  label="视觉模型（看屏幕、识别未读）"
+                  extra="可以直接填任何模型名，不限于下拉里的候选"
+                >
+                  <AutoComplete
+                    options={VISION_MODELS}
+                    placeholder="例如 doubao-seed-2-0-lite-260428"
+                    filterOption={(input, option) =>
+                      String(option?.value || '')
+                        .toLowerCase()
+                        .includes(String(input || '').toLowerCase()) ||
+                      String(option?.label || '').includes(String(input || ''))
+                    }
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="text_model"
+                  label="文本模型（生成回复）"
+                  extra="可以直接填任何模型名，不限于下拉里的候选"
+                >
+                  <AutoComplete
+                    options={TEXT_MODELS}
+                    placeholder="例如 doubao-seed-1-6-251015"
+                    filterOption={(input, option) =>
+                      String(option?.value || '')
+                        .toLowerCase()
+                        .includes(String(input || '').toLowerCase()) ||
+                      String(option?.label || '').includes(String(input || ''))
+                    }
+                  />
+                </Form.Item>
+              </Card>
+            </Col>
 
-          <Col xs={24} lg={12}>
-            <Card title="密钥与租约" variant="borderless">
-              <Form.Item
-                name="api_key"
-                label="新密钥（留空则不修改）"
-                extra={
-                  config?.has_key
-                    ? `当前：${config.api_key_masked}　填入新 Key 会自动作废所有客户端已拿到的旧密钥`
-                    : '还没有配置密钥，客户端将无法使用'
-                }
-              >
-                <Input.Password
-                  placeholder="Ark API Key，形如 ark-xxxxxxxx"
-                  autoComplete="new-password"
-                  prefix={<KeyOutlined style={{ color: '#c3ccdb' }} />}
-                />
-              </Form.Item>
-              <Form.Item
-                name="lease_minutes"
-                label="密钥有效期（分钟）"
-                extra="到期前 30% 时客户端自动续期，不会中断使用；值越小越安全，但续期请求越多"
-              >
-                <InputNumber min={5} max={1440} step={30} style={{ width: '100%' }} suffix="分钟" />
-              </Form.Item>
-              <Form.Item
-                name="heartbeat_seconds"
-                label="心跳间隔（秒）"
-                extra="客户端每隔多久向服务器报到一次。越短越难绕过管控，但函数调用次数会增加"
-              >
-                <InputNumber min={15} max={3600} step={15} style={{ width: '100%' }} suffix="秒" />
-              </Form.Item>
-              <Form.Item
-                name="offline_grace_seconds"
-                label="断连作废（秒）"
-                extra="超过这个时间没收到心跳，客户端自动停止工作。建议设为心跳间隔的 3 倍"
-              >
-                <InputNumber min={15} max={7200} step={30} style={{ width: '100%' }} suffix="秒" />
-              </Form.Item>
-              <Form.Item
-                name="bind_device"
-                label="绑定机器"
-                valuePropName="checked"
-                extra="开启后密钥与电脑硬件指纹绑定，拷到别的电脑会立即失效"
-              >
-                <Switch />
-              </Form.Item>
-              <Form.Item
-                name="enabled"
-                label="启用模型服务"
-                valuePropName="checked"
-                extra="关闭后所有客户端立即无法获取密钥"
-              >
-                <Switch />
-              </Form.Item>
-            </Card>
-          </Col>
-        </Row>
+            <Col xs={24} lg={12}>
+              <Card title="密钥与租约" variant="borderless">
+                <Form.Item
+                  name="api_key"
+                  label="新密钥（留空则不修改）"
+                  extra={
+                    config?.has_key
+                      ? `当前：${config.api_key_masked}　填入新 Key 会自动作废所有客户端已拿到的旧密钥`
+                      : '还没有配置密钥，客户端将无法使用'
+                  }
+                >
+                  <Input.Password
+                    placeholder="Ark API Key，形如 ark-xxxxxxxx"
+                    autoComplete="new-password"
+                    prefix={<KeyOutlined style={{ color: '#c3ccdb' }} />}
+                  />
+                </Form.Item>
+                <Form.Item
+                  name="lease_minutes"
+                  label="密钥有效期（分钟）"
+                  extra="到期前 30% 时客户端自动续期，不会中断使用；值越小越安全，但续期请求越多"
+                >
+                  <InputNumber min={5} max={1440} step={30} style={{ width: '100%' }} suffix="分钟" />
+                </Form.Item>
+                <Form.Item
+                  name="heartbeat_seconds"
+                  label="心跳间隔（秒）"
+                  extra="客户端每隔多久向服务器报到一次。越短越难绕过管控，但函数调用次数会增加"
+                >
+                  <InputNumber min={15} max={3600} step={15} style={{ width: '100%' }} suffix="秒" />
+                </Form.Item>
+                <Form.Item
+                  name="offline_grace_seconds"
+                  label="断连作废（秒）"
+                  extra="超过这个时间没收到心跳，客户端自动停止工作。建议设为心跳间隔的 3 倍"
+                >
+                  <InputNumber min={15} max={7200} step={30} style={{ width: '100%' }} suffix="秒" />
+                </Form.Item>
+                <Form.Item
+                  name="bind_device"
+                  label="绑定机器"
+                  valuePropName="checked"
+                  extra="开启后密钥与电脑硬件指纹绑定，拷到别的电脑会立即失效"
+                >
+                  <Switch />
+                </Form.Item>
+                <Form.Item
+                  name="enabled"
+                  label="启用模型服务"
+                  valuePropName="checked"
+                  extra="关闭后所有客户端立即无法获取密钥"
+                >
+                  <Switch />
+                </Form.Item>
+              </Card>
+            </Col>
+          </Row>
 
-        <div style={{ marginTop: 18, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
-            保存配置
-          </Button>
-          <Button icon={<ApiOutlined />} loading={testing} onClick={testConnection}>
-            测试新密钥
-          </Button>
-          {isAuthor && (
-            <Popconfirm
-              title="确认吊销全部密钥？"
-              description="所有客户端会立即失去模型能力，直到下次自动续期重新申请。"
-              okText="确认吊销"
-              cancelText="取消"
-              okButtonProps={{ danger: true }}
-              onConfirm={revokeAll}
-            >
-              <Button danger icon={<SafetyOutlined />}>
-                一键吊销全部密钥
-              </Button>
-            </Popconfirm>
-          )}
-        </div>
-      </Form>
+          <div style={{ marginTop: 18, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={save}>
+              保存配置
+            </Button>
+            <Button icon={<ApiOutlined />} loading={testing} onClick={testConnection}>
+              测试新密钥
+            </Button>
+            {isAuthor && (
+              <Popconfirm
+                title="确认吊销全部密钥？"
+                description="所有客户端会立即失去模型能力，直到下次自动续期重新申请。"
+                okText="确认吊销"
+                cancelText="取消"
+                okButtonProps={{ danger: true }}
+                onConfirm={revokeAll}
+              >
+                <Button danger icon={<SafetyOutlined />}>
+                  一键吊销全部密钥
+                </Button>
+              </Popconfirm>
+            )}
+          </div>
+        </Form>
       ) : (
         <Alert
           style={{ marginTop: 18 }}
           type="info"
           showIcon
-          message="全局模型配置仅作者可修改"
-          description="上方为只读配置（模型名称、心跳参数、密钥掩码等），下方为签发记录。若需修改 api_key / base_url / 服务开关，请联系作者；管理员仍可在「在线设备」页吊销单个用户密钥。"
+          message="全局模型配置仅作者与管理员可修改"
+          description="上方为只读配置（模型名称、心跳参数、密钥掩码等），下方为历史配置与签发记录。"
         />
       )}
 
       <Divider style={{ margin: '24px 0 0' }} />
+
+      <Card
+        title={
+          <Space>
+            <HistoryOutlined />
+            历史配置（每次变更都留痕，可随时回滚上线/下线）
+          </Space>
+        }
+        variant="borderless"
+        style={{ marginTop: 18 }}
+        extra={
+          <Button size="small" icon={<ReloadOutlined />} onClick={loadHistory} loading={histLoading}>
+            刷新
+          </Button>
+        }
+      >
+        {histError && (
+          <Alert type="error" showIcon style={{ marginBottom: 12 }} message="读取历史配置失败" description={histError} />
+        )}
+        <Table
+          rowKey="id"
+          size="small"
+          loading={histLoading}
+          columns={historyColumns}
+          dataSource={history}
+          pagination={{ pageSize: 8, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
+          scroll={{ x: 1250 }}
+          locale={{ emptyText: '还没有历史记录，保存一次配置后就会出现' }}
+        />
+        <div style={{ color: '#8a94a6', fontSize: 12, marginTop: 10 }}>
+          每次保存、换密钥、启停、上线切换、一键吊销、回滚都会生成一条历史版本。
+          「恢复上线」会把该版本的接口/模型/密钥/参数写回当前配置并启用；「下线」则回滚参数后关闭服务。
+        </div>
+      </Card>
 
       <Card
         title="最近签发记录"
