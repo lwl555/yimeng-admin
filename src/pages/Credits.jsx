@@ -10,6 +10,7 @@ import {
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
   Row,
   Select,
   Space,
@@ -18,7 +19,7 @@ import {
   Tag,
   Typography,
 } from 'antd'
-import { ReloadOutlined, SaveOutlined, WalletOutlined, ShoppingOutlined, ThunderboltOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SaveOutlined, WalletOutlined, ShoppingOutlined, ThunderboltOutlined, PlusOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
 import StaffHeader from '../components/StaffHeader'
@@ -36,7 +37,8 @@ const yuan = (cents) => (cents === null || cents === undefined ? '未定价' : `
  */
 export default function Credits() {
   const { message } = App.useApp()
-  const [isAuthor, setIsAuthor] = useState(null)
+  const [role, setRole] = useState(null)
+  const isStaff = role === 'author' || role === 'admin'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -79,7 +81,7 @@ export default function Credits() {
   }, [])
 
   useEffect(() => {
-    supabase.rpc('ym_is_author').then(({ data }) => setIsAuthor(data === true))
+    supabase.rpc('ym_role').then(({ data }) => setRole(data || 'user'))
     load()
   }, [load])
 
@@ -114,7 +116,7 @@ export default function Credits() {
     setSaving(true)
     try {
       const { error: e } = await supabase.rpc('ym_credits_product_upsert', {
-        p_id: editProduct?.id ?? null,
+        p_id: editProduct?.isNew ? null : editProduct?.id ?? null,
         p_name: v.name,
         p_credits: v.credits,
         p_price_cents: Math.round(Number(v.price_yuan || 0) * 100),
@@ -138,7 +140,7 @@ export default function Credits() {
     setSaving(true)
     try {
       const { error: e } = await supabase.rpc('ym_credits_rate_set', {
-        p_model: editRate?.model_name || v.model_name,
+        p_model: editRate?.isNew ? v.model_name : editRate?.model_name || v.model_name,
         p_fast: v.fast_cost,
         p_deep: v.deep_cost,
         p_fast_jitter: v.fast_jitter ?? 0,
@@ -153,6 +155,30 @@ export default function Credits() {
       message.error(e?.message || '保存失败')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const deleteProduct = async (row) => {
+    try {
+      const { error: e } = await supabase.rpc('ym_credits_product_delete', { p_id: row.id })
+      if (e) throw e
+      message.success('已删除')
+      load()
+    } catch (e) {
+      message.error(e?.message || '删除失败')
+    }
+  }
+
+  const deleteRate = async (row) => {
+    try {
+      const { data, error: e } = await supabase.rpc('ym_del_compute_rate', { p_model: row.model_name })
+      if (e) throw e
+      const res = Array.isArray(data) ? data[0] : data
+      if (res && res.ok === false) throw new Error(res.message || '删除失败')
+      message.success('已删除')
+      load()
+    } catch (e) {
+      message.error(e?.message || '删除失败')
     }
   }
 
@@ -187,26 +213,41 @@ export default function Credits() {
     {
       title: '操作',
       key: 'op',
-      width: 80,
+      width: 150,
       render: (_, r) => (
-        <Button
-          size="small"
-          type="link"
-          disabled={!isAuthor}
-          onClick={() => {
-            setEditProduct(r)
-            prodForm.setFieldsValue({
-              name: r.name,
-              credits: r.credits,
-              price_yuan: r.price_cents ? Number(r.price_cents) / 100 : null,
-              note: r.note,
-              active: r.active,
-              sort: r.sort,
-            })
-          }}
-        >
-          改价
-        </Button>
+        <Space size={4}>
+          <Button
+            size="small"
+            type="link"
+            disabled={!isStaff}
+            onClick={() => {
+              setEditProduct({ ...r, isNew: false })
+              prodForm.setFieldsValue({
+                name: r.name,
+                credits: r.credits,
+                price_yuan: r.price_cents ? Number(r.price_cents) / 100 : null,
+                note: r.note,
+                active: r.active,
+                sort: r.sort,
+              })
+            }}
+          >
+            改价
+          </Button>
+          <Popconfirm
+            title="删除这个善力套餐？"
+            description="已生成的订单不受影响；删除后客户端不再显示该套餐。"
+            okText="删除"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => deleteProduct(r)}
+            disabled={!isStaff}
+          >
+            <Button size="small" type="link" danger disabled={!isStaff}>
+              删除
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ]
@@ -225,26 +266,41 @@ export default function Credits() {
     {
       title: '操作',
       key: 'op',
-      width: 80,
+      width: 150,
       render: (_, r) => (
-        <Button
-          size="small"
-          type="link"
-          disabled={!isAuthor}
-          onClick={() => {
-            setEditRate(r)
-            rateForm.setFieldsValue({
-              model_name: r.model_name,
-              fast_cost: r.fast_cost,
-              deep_cost: r.deep_cost,
-              fast_jitter: r.fast_jitter,
-              deep_jitter: r.deep_jitter,
-              note: r.note,
-            })
-          }}
-        >
-          修改
-        </Button>
+        <Space size={4}>
+          <Button
+            size="small"
+            type="link"
+            disabled={!isStaff}
+            onClick={() => {
+              setEditRate({ ...r, isNew: false })
+              rateForm.setFieldsValue({
+                model_name: r.model_name,
+                fast_cost: r.fast_cost,
+                deep_cost: r.deep_cost,
+                fast_jitter: r.fast_jitter,
+                deep_jitter: r.deep_jitter,
+                note: r.note,
+              })
+            }}
+          >
+            修改
+          </Button>
+          <Popconfirm
+            title="删除这条消耗规则？"
+            description="默认规则（*）不可删除。"
+            okText="删除"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => deleteRate(r)}
+            disabled={!isStaff || r.model_name === '*'}
+          >
+            <Button size="small" type="link" danger disabled={!isStaff || r.model_name === '*'}>
+              删除
+            </Button>
+          </Popconfirm>
+        </Space>
       ),
     },
   ]
@@ -276,16 +332,15 @@ export default function Credits() {
 
   return (
     <div>
-      <StaffHeader isAuthor={!!isAuthor} title="善力与订单" subtitle="平台统一计费单位、套餐价格、订单与联系方式" />
+      <StaffHeader isAuthor={role === 'author'} title="善力与订单" subtitle="平台统一计费单位、套餐价格、订单与联系方式" />
       <div style={{ padding: 24 }}>
         {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} message="读取失败" description={error} />}
-        {isAuthor === false && (
+        {role !== null && !isStaff && (
           <Alert
             type="info"
             showIcon
             style={{ marginBottom: 16 }}
-            message="价格与兑换比例只有作者能改"
-            description="管理员可以查看全部数据，需要调价请找作者。"
+            message="善力与订单只有作者与管理员能访问"
           />
         )}
 
@@ -324,7 +379,7 @@ export default function Credits() {
               <Button
                 type="primary"
                 icon={<SaveOutlined />}
-                disabled={!isAuthor}
+                disabled={!isStaff}
                 onClick={() => {
                   cfgForm.setFieldsValue({
                     credits_per_yuan: ratio,
@@ -372,11 +427,62 @@ export default function Credits() {
           )}
         </Card>
 
-        <Card title="善力套餐（价格）" style={{ marginBottom: 16 }} extra={<Text type="secondary">合计上架 {totalCredits.toLocaleString()} {unit}</Text>}>
-          <Table rowKey="id" size="small" columns={productColumns} dataSource={products} pagination={false} loading={loading} scroll={{ x: 900 }} />
+        <Card
+          title="善力套餐（价格）"
+          style={{ marginBottom: 16 }}
+          extra={
+            <Space>
+              <Text type="secondary">合计上架 {totalCredits.toLocaleString()} {unit}</Text>
+              <Button
+                size="small"
+                type="primary"
+                icon={<PlusOutlined />}
+                disabled={!isStaff}
+                onClick={() => {
+                  setEditProduct({ isNew: true })
+                  prodForm.setFieldsValue({
+                    name: '',
+                    credits: 5000,
+                    price_yuan: null,
+                    note: '',
+                    active: true,
+                    sort: 100,
+                  })
+                }}
+              >
+                新增善力包
+              </Button>
+            </Space>
+          }
+        >
+          <Table rowKey="id" size="small" columns={productColumns} dataSource={products} pagination={false} loading={loading} scroll={{ x: 1000 }} />
         </Card>
 
-        <Card title="每个模型每次消耗" style={{ marginBottom: 16 }}>
+        <Card
+          title="每个模型每次消耗"
+          style={{ marginBottom: 16 }}
+          extra={
+            <Button
+              size="small"
+              type="primary"
+              icon={<PlusOutlined />}
+              disabled={!isStaff}
+              onClick={() => {
+                setEditRate({ isNew: true })
+                rateForm.setFieldsValue({
+                  model_name: '',
+                  fast_cost: 50,
+                  deep_cost: 60,
+                  fast_jitter: 2,
+                  deep_jitter: 2,
+                  note: '',
+                })
+              }}
+            >
+              新增消耗规则
+            </Button>
+          }
+        >
           <Table rowKey="model_name" size="small" columns={rateColumns} dataSource={rates} pagination={false} loading={loading} />
         </Card>
 
@@ -394,7 +500,7 @@ export default function Credits() {
           okText="保存"
           cancelText="取消"
           width={620}
-          destroyOnClose
+          forceRender
         >
           <Form form={cfgForm} layout="vertical" style={{ marginTop: 12 }}>
             <Space size={16} style={{ display: 'flex' }}>
@@ -430,13 +536,13 @@ export default function Credits() {
         {/* 套餐改价 */}
         <Modal
           open={!!editProduct}
-          title={editProduct ? `改价 · ${editProduct.name}` : '新套餐'}
+          title={editProduct?.isNew ? '新增善力套餐' : `改价 · ${editProduct?.name || ''}`}
           onCancel={() => setEditProduct(null)}
           onOk={saveProduct}
           confirmLoading={saving}
           okText="保存"
           cancelText="取消"
-          destroyOnClose
+          forceRender
         >
           <Form form={prodForm} layout="vertical" style={{ marginTop: 12 }}>
             <Form.Item name="name" label="套餐名" rules={[{ required: true, message: '请填名称' }]}>
@@ -456,7 +562,7 @@ export default function Credits() {
             <Form.Item name="note" label="说明">
               <Input />
             </Form.Item>
-            <Form.Item name="active" label="是否在售" valuePropName="checked">
+            <Form.Item name="active" label="是否在售">
               <Select options={[{ value: true, label: '在售' }, { value: false, label: '下架' }]} />
             </Form.Item>
           </Form>
@@ -465,17 +571,17 @@ export default function Credits() {
         {/* 每次消耗 */}
         <Modal
           open={!!editRate}
-          title={editRate ? `修改消耗 · ${editRate.model_name === '*' ? '默认' : editRate.model_name}` : '新增消耗规则'}
+          title={editRate?.isNew ? '新增消耗规则' : `修改消耗 · ${editRate?.model_name === '*' ? '默认' : editRate?.model_name || ''}`}
           onCancel={() => setEditRate(null)}
           onOk={saveRate}
           confirmLoading={saving}
           okText="保存"
           cancelText="取消"
-          destroyOnClose
+          forceRender
         >
           <Form form={rateForm} layout="vertical" style={{ marginTop: 12 }}>
             <Form.Item name="model_name" label="模型（* 表示默认）" rules={[{ required: true, message: '请填模型名' }]}>
-              <Input placeholder="* 或 glm-5.3-flash" disabled={!!editRate} />
+              <Input placeholder="* 或 glm-5.3-flash" disabled={!!editRate && !editRate.isNew} />
             </Form.Item>
             <Space size={16} style={{ display: 'flex' }}>
               <Form.Item name="fast_cost" label={`极速模式（${unit}/次）`} rules={[{ required: true, message: '请填' }]} style={{ flex: 1 }}>
