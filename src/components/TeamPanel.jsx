@@ -28,6 +28,7 @@ import {
   DeleteOutlined,
   KeyOutlined,
   PlusOutlined,
+  ProfileOutlined,
   ReloadOutlined,
   SearchOutlined,
   StopOutlined,
@@ -35,6 +36,8 @@ import {
   UserSwitchOutlined,
 } from '@ant-design/icons'
 import { ROLE_COLOR, ROLE_LABEL, fmtSeconds, userAdmin } from '../lib/adminApi'
+import { supabase } from '../lib/supabase'
+import UserDetailDrawer from './UserDetailDrawer'
 
 const { Text } = Typography
 
@@ -74,6 +77,8 @@ export default function TeamPanel() {
   const [orphans, setOrphans] = useState([])
   const [orphanOpen, setOrphanOpen] = useState(false)
   const [adopting, setAdopting] = useState('')
+  // 账号超级详情抽屉
+  const [detailId, setDetailId] = useState(null)
 
   const isAuthor = me?.role === 'author'
 
@@ -175,8 +180,11 @@ export default function TeamPanel() {
 
   const renewPlan = async (row, days = 30) => {
     try {
-      const res = await userAdmin('renew_plan', { user_id: row.id, days })
-      message.success(res.message || '已续费')
+      const { data, error: e } = await supabase.rpc('ym_renew_plan', { p_target: row.id, p_days: days })
+      if (e) throw e
+      message.success(
+        data ? `已续费 ${days} 天，到期日 ${new Date(data).toLocaleDateString('zh-CN')}` : '作者账号不需要续费'
+      )
       load()
     } catch (e) {
       message.error(e.message || '续费失败')
@@ -400,14 +408,35 @@ export default function TeamPanel() {
       render: (v) => <Text type="secondary" style={{ fontSize: 12 }}>{fmtDate(v)}</Text>,
     },
     {
+      title: '算力余额',
+      dataIndex: 'compute_balance',
+      width: 110,
+      sorter: (a, b) => Number(a.compute_balance || 0) - Number(b.compute_balance || 0),
+      render: (v, row) => (
+        <Tooltip title={`累计赠送 ${Number(row.compute_granted || 0).toLocaleString()} / 累计消耗 ${Number(row.compute_used || 0).toLocaleString()}`}>
+          <Text strong style={{ fontSize: 12 }}>{Number(v || 0).toLocaleString()}</Text>
+        </Tooltip>
+      ),
+    },
+    {
+      title: '注册时间',
+      dataIndex: 'created_at',
+      width: 150,
+      sorter: (a, b) => Date.parse(a.created_at || 0) - Date.parse(b.created_at || 0),
+      render: (v) => <Text type="secondary" style={{ fontSize: 12 }}>{fmtDate(v)}</Text>,
+    },
+    {
       title: '操作',
-      width: 260,
+      width: 320,
       fixed: 'right',
       render: (_, row) => {
         const self = row.id === me?.profile?.id
         const locked = row.role === 'author' || self
         return (
           <Space size={4} wrap>
+            <Button size="small" type="primary" icon={<ProfileOutlined />} onClick={() => setDetailId(row.id)}>
+              详情
+            </Button>
             {isAuthor && row.role !== 'author' && (
               <Popconfirm
                 title="续费 30 天？"
@@ -588,10 +617,18 @@ export default function TeamPanel() {
           loading={loading}
           columns={columns}
           dataSource={filtered}
-          scroll={{ x: 1180 }}
+          scroll={{ x: 1520 }}
           pagination={{ pageSize: 20, showSizeChanger: false, showTotal: (t) => `共 ${t} 个` }}
         />
       </Card>
+
+      <UserDetailDrawer
+        open={!!detailId}
+        userId={detailId}
+        me={me}
+        onClose={() => setDetailId(null)}
+        onChanged={load}
+      />
 
       {/* 新建账号 */}
       <Modal
