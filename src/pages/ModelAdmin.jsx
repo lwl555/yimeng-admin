@@ -12,10 +12,20 @@ import {
   Space,
   Switch,
   Table,
+  Tabs,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd'
-import { PlusOutlined, ReloadOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons'
+import {
+  PlusOutlined,
+  ReloadOutlined,
+  EditOutlined,
+  DeleteOutlined,
+  HistoryOutlined,
+  CloudUploadOutlined,
+  CloudDownloadOutlined,
+} from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
 import StaffHeader from '../components/StaffHeader'
@@ -23,19 +33,27 @@ import StaffHeader from '../components/StaffHeader'
 const { Text } = Typography
 
 /**
- * 模型管理（仅作者）。
- * 上架 = ym_model_profiles.active = true，客户端/服务端才会用到它。
+ * 模型管理（作者 / 管理员都可操作）。
+ * 上架 = ym_model_profiles.active = true，同时会同步进全局 model_config 并让客户端换新密钥；
+ * 每次新增/修改/上下线/删除都由数据库触发器记入历史，可随时从历史版本恢复并上线/下线。
  */
 export default function ModelAdmin() {
   const { message } = App.useApp()
+  const [role, setRole] = useState(null)
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [isAuthor, setIsAuthor] = useState(null)
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState(null)
   const [saving, setSaving] = useState(false)
   const [form] = Form.useForm()
+
+  const [history, setHistory] = useState([])
+  const [histLoading, setHistLoading] = useState(false)
+  const [histError, setHistError] = useState('')
+  const [busyHist, setBusyHist] = useState(null)
+
+  const isStaff = role === 'author' || role === 'admin'
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -53,10 +71,26 @@ export default function ModelAdmin() {
     }
   }, [])
 
+  const loadHistory = useCallback(async () => {
+    setHistLoading(true)
+    setHistError('')
+    try {
+      const { data, error: e } = await supabase.rpc('ym_model_profile_history', { p_limit: 300 })
+      if (e) throw e
+      setHistory(Array.isArray(data) ? data : [])
+    } catch (e) {
+      setHistError(e?.message || String(e))
+      setHistory([])
+    } finally {
+      setHistLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
-    supabase.rpc('ym_is_author').then(({ data }) => setIsAuthor(data === true))
+    supabase.rpc('ym_role').then(({ data }) => setRole(data || 'user'))
     load()
-  }, [load])
+    loadHistory()
+  }, [load, loadHistory])
 
   const maskKey = (k) => {
     const s = String(k || '')
@@ -68,13 +102,25 @@ export default function ModelAdmin() {
   const openNew = () => {
     setEditing(null)
     form.resetFields()
-    form.setFieldsValue({ active: true, base_url: 'https://open.bigmodel.cn/api/paas/v4' })
+    form.setFieldsValue({
+      active: false,
+      base_url: 'https://open.bigmodel.cn/api/paas/v4',
+    })
     setOpen(true)
   }
 
   const openEdit = (row) => {
     setEditing(row)
-    form.setFieldsValue({ ...row })
+    form.resetFields()
+    form.setFieldsValue({
+      name: row.name,
+      base_url: row.base_url,
+      vision_model: row.vision_model,
+      text_model: row.text_model,
+      note: row.note || '',
+      active: !!row.active,
+      api_key: '',
+    })
     setOpen(true)
   }
 
@@ -82,20 +128,24 @@ export default function ModelAdmin() {
     const v = await form.validateFields()
     setSaving(true)
     try {
-      const { data, error: e } = await supabase.rpc('ym_model_profile_upsert', {
+      const payload = {
         p_id: editing?.id ?? null,
         p_name: v.name,
         p_base_url: v.base_url,
         p_vision_model: v.vision_model || v.text_model || '',
         p_text_model: v.text_model || v.vision_model || '',
-        p_api_key: v.api_key || '',
-        p_note: v.note || '',
-        p_active: !!v.active,
-      })
+        p_note: v.note ?? '',
+      }
+      // 编辑时密钥留空 = 沿用原密钥；只有真填了新 Key 才覆盖
+      if (v.api_key && String(v.api_key).trim()) payload.p_api_key = String(v.api_key).trim()
+      // 只有状态真的变化才传 p_active；否则保持原状（避免编辑时误触发上线/下线）
+      if (!editing || (!!v.active) !== (!!editing.active)) payload.p_active = !!v.active
+      const { data, error: e } = await supabase.rpc('ym_model_profile_upsert', payload)
       if (e) throw e
-      message.success(editing ? '模型已更新' : '模型已添加')
+      message.success(data?.message || (editing ? '模型已更新' : '模型已添加'))
       setOpen(false)
       load()
+      loadHistory()
       return data
     } catch (e) {
       message.error(e?.message || '保存失败')
@@ -104,17 +154,39 @@ export default function ModelAdmin() {
     }
   }
 
-  const toggleActive = async (row, next) => {
+  const toggleOnline = async (row, next) => {
+    setBusyHist(`t-${row.id}`)
     try {
-      const { error: e } = await supabase.rpc('ym_model_profile_upsert', {
+      const { data, error: e } = await supabase.rpc('ym_model_profile_toggle', {
         p_id: row.id,
         p_active: next,
       })
       if (e) throw e
-      message.success(next ? '已上架' : '已下架')
+      message.success(data?.message || (next ? '已上线' : '已下线'))
       load()
+      loadHistory()
     } catch (e) {
       message.error(e?.message || '操作失败')
+    } finally {
+      setBusyHist(null)
+    }
+  }
+
+  const restore = async (h, online) => {
+    setBusyHist(`h-${h.id}-${online}`)
+    try {
+      const { data, error: e } = await supabase.rpc('ym_model_profile_restore', {
+        p_history_id: h.id,
+        p_online: online,
+      })
+      if (e) throw e
+      message.success(data?.message || (online ? '已恢复并上线' : '已恢复为下线状态'))
+      load()
+      loadHistory()
+    } catch (e) {
+      message.error(e?.message || '恢复失败')
+    } finally {
+      setBusyHist(null)
     }
   }
 
@@ -122,8 +194,9 @@ export default function ModelAdmin() {
     try {
       const { error: e } = await supabase.rpc('ym_model_profile_delete', { p_id: row.id })
       if (e) throw e
-      message.success('已删除')
+      message.success('已删除（历史里仍可找回）')
       load()
+      loadHistory()
     } catch (e) {
       message.error(e?.message || '删除失败')
     }
@@ -159,25 +232,32 @@ export default function ModelAdmin() {
     {
       title: '状态',
       dataIndex: 'active',
-      width: 130,
+      width: 150,
       render: (v, r) => (
         <Space size={6}>
           <Switch
             size="small"
             checked={!!v}
-            checkedChildren="上架"
-            unCheckedChildren="下架"
-            disabled={!isAuthor}
-            onChange={(next) => toggleActive(r, next)}
+            checkedChildren="上线"
+            unCheckedChildren="下线"
+            disabled={!isStaff || (busyHist === `t-${r.id}`)}
+            loading={busyHist === `t-${r.id}`}
+            onChange={(next) => {
+              if (next && !r.api_key) {
+                message.warning('这套配置还没填密钥，不能上线')
+                return
+              }
+              toggleOnline(r, next)
+            }}
           />
-          {v ? <Tag color="green">可用</Tag> : <Tag>停用</Tag>}
+          {v ? <Tag color="green">线上生效</Tag> : <Tag>未上线</Tag>}
         </Space>
       ),
     },
     {
       title: '备注',
       dataIndex: 'note',
-      width: 160,
+      width: 150,
       ellipsis: true,
       render: (v) => v || '—',
     },
@@ -190,90 +270,260 @@ export default function ModelAdmin() {
     {
       title: '操作',
       key: 'op',
-      width: 130,
+      width: 120,
       render: (_, r) => (
         <Space size={4}>
-          <Button size="small" type="link" icon={<EditOutlined />} disabled={!isAuthor} onClick={() => openEdit(r)}>
+          <Button
+            size="small"
+            type="link"
+            icon={<EditOutlined />}
+            disabled={!isStaff}
+            onClick={() => openEdit(r)}
+          >
             编辑
           </Button>
           <Popconfirm
-            title="删除这个模型？"
-            description="删除后无法恢复，客户端正在用的请先下架。"
+            title="删除这套模型？"
+            description="删除后可在「历史配置」里找回；正在上线的配置需先下线。"
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
             onConfirm={() => remove(r)}
-            disabled={!isAuthor}
+            disabled={!isStaff || !!r.active}
           >
-            <Button size="small" type="link" danger icon={<DeleteOutlined />} disabled={!isAuthor} />
+            <Button
+              size="small"
+              type="link"
+              danger
+              icon={<DeleteOutlined />}
+              disabled={!isStaff || !!r.active}
+            />
           </Popconfirm>
         </Space>
       ),
     },
   ]
 
+  const historyColumns = [
+    {
+      title: '时间',
+      dataIndex: 'created_at',
+      width: 150,
+      render: (v) => (v ? dayjs(v).format('MM-DD HH:mm:ss') : '—'),
+    },
+    {
+      title: '配置名',
+      dataIndex: 'name',
+      width: 170,
+      render: (v, r) => (
+        <Space direction="vertical" size={0}>
+          <Text strong>{v || '—'}</Text>
+          <Text type="secondary" style={{ fontSize: 11 }}>
+            {(r.profile_id || '').slice(0, 8)}…
+          </Text>
+        </Space>
+      ),
+    },
+    {
+      title: '变更',
+      dataIndex: 'change_kind',
+      width: 80,
+      render: (v, r) => {
+        const kind = v || r_action(r)
+        const color =
+          kind === '上线' ? 'green' : kind === '下线' ? 'default' : kind === '新增' ? 'blue' : kind === '删除' ? 'red' : 'gold'
+        return <Tag color={color}>{kind}</Tag>
+      },
+    },
+    {
+      title: '接口 / 模型',
+      key: 'cfg',
+      render: (_, r) => (
+        <div style={{ fontSize: 12 }}>
+          <div>{r.base_url || '—'}</div>
+          <div style={{ color: '#8a94a6' }}>
+            {(r.vision_model || '—') + ' / ' + (r.text_model || '—')}
+          </div>
+        </div>
+      ),
+    },
+    {
+      title: '当时密钥',
+      dataIndex: 'api_key_masked',
+      width: 150,
+      render: (v, r) => (r.has_key ? <Text code>{v}</Text> : <Tag color="warning">未填</Tag>),
+    },
+    {
+      title: '当时状态',
+      dataIndex: 'active',
+      width: 90,
+      render: (v) => (v ? <Tag color="green">线上</Tag> : <Tag>下线</Tag>),
+    },
+    {
+      title: '操作者',
+      key: 'actor',
+      width: 150,
+      ellipsis: true,
+      render: (_, r) => <span style={{ fontSize: 12 }}>{r.actor_email || r.actor_role || '—'}</span>,
+    },
+    {
+      title: '恢复',
+      key: 'restore',
+      width: 190,
+      render: (_, r) => (
+        <Space size={4} wrap>
+          <Popconfirm
+            title="恢复这个历史版本并上线？"
+            description="会覆盖当前同名配置的内容，并同步为线上全局配置（所有客户端换新密钥）。"
+            okText="恢复并上线"
+            cancelText="取消"
+            onConfirm={() => restore(r, true)}
+            disabled={!isStaff || !r.has_key}
+          >
+            <Button
+              size="small"
+              type="primary"
+              ghost
+              icon={<CloudUploadOutlined />}
+              loading={busyHist === `h-${r.id}-true`}
+              disabled={!isStaff || !r.has_key}
+            >
+              上线
+            </Button>
+          </Popconfirm>
+          <Tooltip title="恢复到该版本内容，但不上线（仅保存配置）">
+            <Button
+              size="small"
+              icon={<CloudDownloadOutlined />}
+              loading={busyHist === `h-${r.id}-false`}
+              disabled={!isStaff}
+              onClick={() => restore(r, false)}
+            >
+              下线恢复
+            </Button>
+          </Tooltip>
+        </Space>
+      ),
+    },
+  ]
+
+  // 兼容旧历史行没有 change_kind 的情况
+  function r_action(r) {
+    return r?.action === 'insert' ? '新增' : r?.action === 'delete' ? '删除' : '修改'
+  }
+
   return (
     <div>
       <StaffHeader
-        isAuthor={!!isAuthor}
+        isAuthor={role === 'author'}
         title="模型管理"
-        subtitle="作者专属：添加模型、上架下架、配置接口与密钥"
+        subtitle="作者 / 管理员：多套模型配置并存，随时上线、下线、回滚历史版本"
       />
       <div style={{ padding: 24 }}>
-        {isAuthor === false && (
+        {role !== null && !isStaff && (
           <Alert
             type="info"
             showIcon
             style={{ marginBottom: 16 }}
-            message="模型管理只有作者能操作"
-            description="管理员可以查看模型列表，但添加/上下架/改密钥请找作者。"
+            message="模型管理只有作者与管理员能操作"
           />
-        )}
-        {error && (
-          <Alert type="error" showIcon style={{ marginBottom: 16 }} message="读取失败" description={error} />
         )}
 
-        <Card
-          title={`模型列表（上架 ${online} / 共 ${rows.length}）`}
-          extra={
-            <Space>
-              <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
-                刷新
-              </Button>
-              <Button type="primary" icon={<PlusOutlined />} disabled={!isAuthor} onClick={openNew}>
-                添加模型
-              </Button>
-            </Space>
-          }
-        >
-          <Table
-            rowKey="id"
-            size="small"
-            columns={columns}
-            dataSource={rows}
-            loading={loading}
-            pagination={false}
-            scroll={{ x: 1100 }}
-            expandable={{
-              expandedRowRender: (r) => (
-                <Descriptions size="small" column={2} style={{ maxWidth: 900 }}>
-                  <Descriptions.Item label="完整密钥">
-                    <Text code copyable>
-                      {r.api_key || '—'}
-                    </Text>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="创建时间">
-                    {r.created_at ? dayjs(r.created_at).format('YYYY-MM-DD HH:mm') : '—'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="归属范围">{r.scope || '全局'}</Descriptions.Item>
-                  <Descriptions.Item label="备用模型">
-                    {r.fallback ? `是（优先级 ${r.fallback_priority ?? '-'}）` : '否'}
-                  </Descriptions.Item>
-                </Descriptions>
+        <Tabs
+          defaultActiveKey="current"
+          items={[
+            {
+              key: 'current',
+              label: `当前配置（上线 ${online} / 共 ${rows.length}）`,
+              children: (
+                <>
+                  {error && (
+                    <Alert type="error" showIcon style={{ marginBottom: 16 }} message="读取失败" description={error} />
+                  )}
+                  <Card
+                    variant="borderless"
+                    extra={
+                      <Space>
+                        <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
+                          刷新
+                        </Button>
+                        <Button type="primary" icon={<PlusOutlined />} disabled={!isStaff} onClick={openNew}>
+                          添加模型
+                        </Button>
+                      </Space>
+                    }
+                  >
+                    <Table
+                      rowKey="id"
+                      size="small"
+                      columns={columns}
+                      dataSource={rows}
+                      loading={loading}
+                      pagination={false}
+                      scroll={{ x: 1100 }}
+                      expandable={{
+                        expandedRowRender: (r) => (
+                          <Descriptions size="small" column={2} style={{ maxWidth: 900 }}>
+                            <Descriptions.Item label="完整密钥">
+                              <Text code copyable>
+                                {r.api_key || '—'}
+                              </Text>
+                            </Descriptions.Item>
+                            <Descriptions.Item label="创建时间">
+                              {r.created_at ? dayjs(r.created_at).format('YYYY-MM-DD HH:mm') : '—'}
+                            </Descriptions.Item>
+                            <Descriptions.Item label="归属范围">{r.scope || '全局'}</Descriptions.Item>
+                            <Descriptions.Item label="备用模型">
+                              {r.fallback ? `是（优先级 ${r.fallback_priority ?? '-'}）` : '否'}
+                            </Descriptions.Item>
+                          </Descriptions>
+                        ),
+                      }}
+                    />
+                  </Card>
+                </>
               ),
-            }}
-          />
-        </Card>
+            },
+            {
+              key: 'history',
+              label: `历史配置（${history.length}）`,
+              children: (
+                <Card
+                  variant="borderless"
+                  title={
+                    <Space>
+                      <HistoryOutlined />
+                      全部历史版本（新增 / 修改 / 上下线 / 删除都会留痕）
+                    </Space>
+                  }
+                  extra={
+                    <Button icon={<ReloadOutlined />} onClick={loadHistory} loading={histLoading}>
+                      刷新
+                    </Button>
+                  }
+                >
+                  {histError && (
+                    <Alert type="error" showIcon style={{ marginBottom: 12 }} message="读取历史失败" description={histError} />
+                  )}
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    columns={historyColumns}
+                    dataSource={history}
+                    loading={histLoading}
+                    pagination={{ pageSize: 15, showSizeChanger: false, showTotal: (t) => `共 ${t} 条` }}
+                    scroll={{ x: 1200 }}
+                    locale={{ emptyText: '还没有历史记录，保存一次配置后就会出现在这里' }}
+                  />
+                  <div style={{ color: '#8a94a6', fontSize: 12, marginTop: 10 }}>
+                    「上线」= 用该历史版本覆盖配置并立即同步到全局模型服务（客户端约 1 分钟内换新密钥）；
+                    「下线恢复」= 只把内容恢复到配置池里，不改变当前线上配置。
+                  </div>
+                </Card>
+              ),
+            },
+          ]}
+        />
 
         <Modal
           open={open}
@@ -305,14 +555,23 @@ export default function ModelAdmin() {
                 <Input placeholder="glm-5.3-flash" />
               </Form.Item>
             </Space>
-            <Form.Item name="api_key" label="API Key">
+            <Form.Item
+              name="api_key"
+              label={editing ? 'API Key（留空 = 沿用原密钥）' : 'API Key'}
+              extra={editing ? '只有真填了新 Key 才会覆盖，留空不会清掉原密钥' : null}
+            >
               <Input.Password placeholder="sk-..." autoComplete="new-password" />
             </Form.Item>
             <Form.Item name="note" label="备注">
               <Input placeholder="例如：作者自用 / 备用线路" />
             </Form.Item>
-            <Form.Item name="active" label="立即上架" valuePropName="checked">
-              <Switch checkedChildren="上架" unCheckedChildren="下架" />
+            <Form.Item
+              name="active"
+              label="上线到模型服务"
+              valuePropName="checked"
+              extra="打开后会立即同步为全局模型配置；同一时间只会有一套配置处于上线状态"
+            >
+              <Switch checkedChildren="上线" unCheckedChildren="下线" />
             </Form.Item>
           </Form>
         </Modal>
