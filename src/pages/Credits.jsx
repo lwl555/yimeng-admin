@@ -18,8 +18,9 @@ import {
   Table,
   Tag,
   Typography,
+  Upload,
 } from 'antd'
-import { ReloadOutlined, SaveOutlined, WalletOutlined, ShoppingOutlined, ThunderboltOutlined, PlusOutlined } from '@ant-design/icons'
+import { ReloadOutlined, SaveOutlined, WalletOutlined, ShoppingOutlined, ThunderboltOutlined, PlusOutlined, UploadOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
 import StaffHeader from '../components/StaffHeader'
@@ -30,9 +31,9 @@ const { Text, Paragraph } = Typography
 const yuan = (cents) => (cents === null || cents === undefined ? '未定价' : `¥ ${(Number(cents) / 100).toFixed(2)}`)
 
 /**
- * 善力与订单：平台统一用「善力」计费。
+ * 算力与订单：平台统一用「算力」计费。
  *   - 兑换比例、下单弹窗联系方式：作者可改
- *   - 善力包价格、每模型每次消耗：作者可改（管理员只读）
+ *   - 算力包价格、每模型每次消耗：作者可改（管理员只读）
  *   - 订单列表：管理员/作者都能看
  */
 export default function Credits() {
@@ -52,6 +53,7 @@ export default function Credits() {
   const [editProduct, setEditProduct] = useState(null)
   const [editRate, setEditRate] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [uploadingQr, setUploadingQr] = useState(false)
   const [cfgForm] = Form.useForm()
   const [prodForm] = Form.useForm()
   const [rateForm] = Form.useForm()
@@ -86,7 +88,7 @@ export default function Credits() {
   }, [load])
 
   const ratio = Number(cfg?.credits_per_yuan || 0)
-  const unit = cfg?.unit_name || '善力'
+  const unit = cfg?.unit_name || '算力'
 
   const saveCfg = async () => {
     const v = await cfgForm.validateFields()
@@ -108,6 +110,31 @@ export default function Credits() {
       message.error(e?.message || '保存失败')
     } finally {
       setSaving(false)
+    }
+  }
+
+  const uploadQr = async (file) => {
+    if (!file) return
+    const rawExt = String(file.name || '').split('.').pop() || 'png'
+    const ext = rawExt.toLowerCase().replace(/[^a-z0-9]/g, '') || 'png'
+    const path = `service-qr-${Date.now()}.${ext}`
+    setUploadingQr(true)
+    try {
+      const { error } = await supabase.storage
+        .from('contact-qrcodes')
+        .upload(path, file, {
+          contentType: file.type || `image/${ext}`,
+          cacheControl: '3600',
+          upsert: true,
+        })
+      if (error) throw error
+      const { data } = supabase.storage.from('contact-qrcodes').getPublicUrl(path)
+      cfgForm.setFieldsValue({ qr_image_url: data?.publicUrl || '' })
+      message.success('二维码已上传，点击“保存”后同步到客户端')
+    } catch (e) {
+      message.error(e?.message || '二维码上传失败')
+    } finally {
+      setUploadingQr(false)
     }
   }
 
@@ -235,7 +262,7 @@ export default function Credits() {
             改价
           </Button>
           <Popconfirm
-            title="删除这个善力套餐？"
+            title="删除这个算力套餐？"
             description="已生成的订单不受影响；删除后客户端不再显示该套餐。"
             okText="删除"
             okButtonProps={{ danger: true }}
@@ -332,7 +359,7 @@ export default function Credits() {
 
   return (
     <div>
-      <StaffHeader isAuthor={role === 'author'} title="善力与订单" subtitle="平台统一计费单位、套餐价格、订单与联系方式" />
+      <StaffHeader isAuthor={role === 'author'} title="算力与订单" subtitle="平台统一计费单位、套餐价格、订单与联系方式" />
       <div style={{ padding: 24 }}>
         {error && <Alert type="error" showIcon style={{ marginBottom: 16 }} message="读取失败" description={error} />}
         {role !== null && !isStaff && (
@@ -340,7 +367,7 @@ export default function Credits() {
             type="info"
             showIcon
             style={{ marginBottom: 16 }}
-            message="善力与订单只有作者与管理员能访问"
+            message="算力与订单只有作者与管理员能访问"
           />
         )}
 
@@ -428,7 +455,7 @@ export default function Credits() {
         </Card>
 
         <Card
-          title="善力套餐（价格）"
+          title="算力套餐（价格）"
           style={{ marginBottom: 16 }}
           extra={
             <Space>
@@ -450,7 +477,7 @@ export default function Credits() {
                   })
                 }}
               >
-                新增善力包
+                新增算力包
               </Button>
             </Space>
           }
@@ -505,7 +532,7 @@ export default function Credits() {
           <Form form={cfgForm} layout="vertical" style={{ marginTop: 12 }}>
             <Space size={16} style={{ display: 'flex' }}>
               <Form.Item name="unit_name" label="计费单位名称" style={{ flex: 1 }}>
-                <Input placeholder="善力" />
+                <Input placeholder="算力" />
               </Form.Item>
               <Form.Item
                 name="credits_per_yuan"
@@ -527,7 +554,21 @@ export default function Credits() {
                 <Input placeholder="lwl555" />
               </Form.Item>
               <Form.Item name="qr_image_url" label="二维码图片直链" style={{ flex: 2 }}>
-                <Input placeholder="https://.../wechat-qr.png" />
+                <Input placeholder="上传后自动填入，也可直接粘贴图片地址" />
+              </Form.Item>
+              <Form.Item label="上传二维码图片" style={{ flex: 1 }}>
+                <Upload
+                  accept="image/*"
+                  showUploadList={false}
+                  beforeUpload={(file) => {
+                    void uploadQr(file)
+                    return false
+                  }}
+                >
+                  <Button icon={<UploadOutlined />} loading={uploadingQr}>
+                    选择图片上传
+                  </Button>
+                </Upload>
               </Form.Item>
             </Space>
           </Form>
@@ -536,7 +577,7 @@ export default function Credits() {
         {/* 套餐改价 */}
         <Modal
           open={!!editProduct}
-          title={editProduct?.isNew ? '新增善力套餐' : `改价 · ${editProduct?.name || ''}`}
+          title={editProduct?.isNew ? '新增算力套餐' : `改价 · ${editProduct?.name || ''}`}
           onCancel={() => setEditProduct(null)}
           onOk={saveProduct}
           confirmLoading={saving}

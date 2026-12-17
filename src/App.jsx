@@ -235,7 +235,7 @@ export default function App() {
           </RequireStaff>
         }
       />
-      {/* 善力与订单：管理员可看，作者可改价 */}
+      {/* 算力与订单：管理员可看，作者可改价 */}
       <Route
         path="/author/credits"
         element={

@@ -480,7 +480,7 @@ export default function AuthorDashboard() {
         </Space>
         <Space>
           <Button icon={<WalletOutlined />} onClick={() => navigate('/author/credits')}>
-            善力与订单
+            算力与订单
           </Button>
           <Button icon={<ApiOutlined />} onClick={() => navigate('/author/models')}>
             模型管理

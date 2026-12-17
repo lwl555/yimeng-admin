@@ -12,7 +12,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { signOutEverywhere } from '../lib/signOut'
 
 /**
- * 后台统一头部（用户管理 / 模型管理 / 善力与订单 / 运行状态）。
+ * 后台统一头部（用户管理 / 模型管理 / 算力与订单 / 运行状态）。
  * 作者是最高权限：模型与定价只给作者看。
  */
 export default function StaffHeader({ isAuthor = false, title = '', subtitle = '' }) {
@@ -22,7 +22,7 @@ export default function StaffHeader({ isAuthor = false, title = '', subtitle = '
   const nav = [
     { key: '/author', label: '用户管理', icon: <TeamOutlined />, show: true },
     { key: '/author/models', label: '模型管理', icon: <ApiOutlined />, show: true },
-    { key: '/author/credits', label: '善力与订单', icon: <ThunderboltOutlined />, show: true },
+    { key: '/author/credits', label: '算力与订单', icon: <ThunderboltOutlined />, show: true },
     { key: '/author/program-status', label: '运行状态', icon: <DesktopOutlined />, show: true },
   ]
 

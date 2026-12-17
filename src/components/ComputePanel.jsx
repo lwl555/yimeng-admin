@@ -49,7 +49,7 @@ const ROLE_COLOR = { author: 'gold', admin: 'blue', user: 'default' }
 export default function ComputePanel({ isAuthor = false }) {
   const { message } = AntApp.useApp()
   const [me, setMe] = useState(null)
-  // 2026-12-15：作者与管理员(staff)都能改全局善力包（与后端 ym_credits_product_* / ym_credits_rate_set 的 staff 权限一致）
+  // 2026-12-15：作者与管理员(staff)都能改全局算力包（与后端 ym_credits_product_* / ym_credits_rate_set 的 staff 权限一致）
   const isStaff = isAuthor || me?.role === 'author' || me?.role === 'admin'
   const [uid, setUid] = useState(null)
   const [users, setUsers] = useState([])
