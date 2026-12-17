@@ -32,6 +32,7 @@ import {
   DesktopOutlined,
   ApiOutlined,
   WalletOutlined,
+  BarChartOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
@@ -489,6 +490,12 @@ export default function AuthorDashboard() {
             onClick={() => navigate('/author/program-status')}
           >
             程序运行状态
+          </Button>
+          <Button
+            icon={<BarChartOutlined />}
+            onClick={() => navigate('/author/ops-data')}
+          >
+            运营数据
           </Button>
           <Button icon={<ReloadOutlined />} onClick={load} loading={loading}>
             刷新数据

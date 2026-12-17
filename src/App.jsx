@@ -34,6 +34,7 @@ import ReplyRules from './pages/ReplyRules'
 import ReplyLogs from './pages/ReplyLogs'
 import MyCompute from './pages/MyCompute'
 import Setup from './pages/Setup'
+import OpsData from './pages/OpsData'
 
 function Booting() {
   return (
@@ -240,6 +241,15 @@ export default function App() {
         element={
           <RequireStaff session={session} role={role}>
             <Credits />
+          </RequireStaff>
+        }
+      />
+      {/* 运营数据：用户选模 / 运行日志 / 算力明细（真实上报数据） */}
+      <Route
+        path="/author/ops-data"
+        element={
+          <RequireStaff session={session} role={role}>
+            <OpsData />
           </RequireStaff>
         }
       />
