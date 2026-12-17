@@ -151,7 +151,6 @@ export default function TeamPanel() {
     createForm.resetFields()
     createForm.setFieldsValue({
       role: 'user',
-      quota_hours: 4,
     })
     setCreateOpen(true)
   }
@@ -165,7 +164,7 @@ export default function TeamPanel() {
         password: v.password,
         nickname: v.nickname,
         role: v.role,
-        quota_seconds_per_day: Math.round(Number(v.quota_hours || 0) * 3600),
+        quota_seconds_per_day: 0,
         note: v.note,
       })
       message.success(res.message || '已创建')
@@ -320,42 +319,6 @@ export default function TeamPanel() {
       render: (v) => (v ? <Tag color="green">正常</Tag> : <Tag color="red">已停用</Tag>),
     },
     {
-      title: '今日用量',
-      dataIndex: 'used_seconds_today',
-      width: 170,
-      render: (v, row) => {
-        const quota = Number(row.quota_seconds_per_day) || 0
-        const used = Number(v) || 0
-        if (quota <= 0) {
-          return (
-            <Space direction="vertical" size={0}>
-              <Tag>不限</Tag>
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                已用 {fmtSeconds(used)}
-              </Text>
-            </Space>
-          )
-        }
-        const pct = Math.min(100, Math.round((used / quota) * 100))
-        return (
-          <Tooltip title={`${fmtSeconds(used)} / ${fmtSeconds(quota)}`}>
-            <Progress
-              percent={pct}
-              size="small"
-              status={pct >= 100 ? 'exception' : pct >= 80 ? 'active' : 'normal'}
-              format={() => `${pct}%`}
-            />
-          </Tooltip>
-        )
-      },
-    },
-    {
-      title: '每日配额',
-      dataIndex: 'quota_seconds_per_day',
-      width: 110,
-      render: (v) => <Text>{fmtSeconds(v)}</Text>,
-    },
-    {
       title: '服务到期',
       dataIndex: 'plan_expire_at',
       width: 140,
@@ -388,8 +351,8 @@ export default function TeamPanel() {
         <Tooltip
           title={
             v
-              ? '已允许：该用户可在客户端填自己的 Key，不占平台配额，但平台也无法吊销'
-              : '已禁止：只能使用平台下发的密钥，配额与封号全部有效'
+              ? '已允许：该用户可在客户端填自己的 Key，不消耗平台算力，但平台也无法吊销'
+              : '已禁止：只能使用平台下发的密钥，算力扣费与封号全部有效'
           }
         >
           <Switch
@@ -454,11 +417,8 @@ export default function TeamPanel() {
                 </Button>
               </Popconfirm>
             )}
-            <Button size="small" icon={<KeyOutlined />} onClick={() => openPwd(row)}>
+            <Button size="small" icon={<KeyOutlined />} onClick={() => openPwd(row)} disabled={locked}>
               密码
-            </Button>
-            <Button size="small" icon={<ThunderboltOutlined />} onClick={() => openQuota(row)}>
-              配额
             </Button>
             {isAuthor && !locked && (
               <Button
@@ -553,7 +513,7 @@ export default function TeamPanel() {
         description={
           <Text type="secondary" style={{ fontSize: 12 }}>
             账号用手机号或自定义账号名即可，系统内部会映射成邮箱，用户不需要邮箱。
-            配额按「在线秒数」计，心跳每记一次就累加一次，客户端无法伪造。
+            计费以算力为准，不再使用每日在线时长配额。
           </Text>
         }
       />
@@ -674,13 +634,6 @@ export default function TeamPanel() {
               />
             </Form.Item>
           )}
-          <Form.Item
-            name="quota_hours"
-            label="每日在线配额（小时）"
-            extra="0 表示不限。到量后客户端会在下一次心跳时停引擎"
-          >
-            <InputNumber min={0} max={24} step={0.5} style={{ width: '100%' }} />
-          </Form.Item>
           <Form.Item name="note" label="备注">
             <Input.TextArea rows={2} placeholder="选填，例如客户名、到期日" />
           </Form.Item>
@@ -711,27 +664,6 @@ export default function TeamPanel() {
         </Form>
       </Modal>
 
-      {/* 配额 */}
-      <Modal
-        title={`每日配额 · ${quotaTarget?.account || ''}`}
-        open={quotaOpen}
-        onOk={submitQuota}
-        onCancel={() => setQuotaOpen(false)}
-        okText="保存"
-        cancelText="取消"
-        destroyOnClose
-      >
-        <Form form={quotaForm} layout="vertical" preserve={false}>
-          <Form.Item
-            name="hours"
-            label="每天可在线多少小时"
-            extra="0 = 不限。按心跳累计，用完当天停服，次日自动清零"
-          >
-            <InputNumber min={0} max={24} step={0.5} style={{ width: '100%' }} />
-          </Form.Item>
-        </Form>
-      </Modal>
-
       {/* 未开通账号：一键补建档案 */}
       <Modal
         title={`未开通账号（${orphans.length}）`}
@@ -750,7 +682,7 @@ export default function TeamPanel() {
           showIcon
           style={{ marginBottom: 12 }}
           message="补建后这些账号即可正常登录使用"
-          description="默认按「普通用户 + 30 天」开通，之后可在列表里改配额或续费。"
+          description="默认按「普通用户 + 30 天」开通，之后可在列表里调整算力或续费。"
         />
         <Table
           rowKey="id"

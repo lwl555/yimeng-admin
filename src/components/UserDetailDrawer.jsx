@@ -116,7 +116,6 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
       nickname: p.nickname || '',
       phone: p.phone || '',
       note: p.note || '',
-      quota_hours: p.quota_seconds_per_day > 0 ? p.quota_seconds_per_day / 3600 : 0,
       plan_expire: p.plan_expire_at ? dayjs(p.plan_expire_at) : null,
       active: p.active !== false,
       allow_own_key: !!p.allow_own_key,
@@ -132,7 +131,6 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
         p_user: p.id,
         p_nickname: v.nickname || null,
         p_note: v.note ?? null,
-        p_quota_seconds: Math.round(Number(v.quota_hours || 0) * 3600),
         p_compute_balance: null,
         p_plan_expire_at: v.plan_expire ? v.plan_expire.toISOString() : null,
         p_active: !!v.active,
@@ -304,24 +302,6 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
     }
   }
 
-  const resetUsage = () => {
-    modal.confirm({
-      title: '重置今日已用时长？',
-      content: '仅清零当天已累计的在线秒数，不会改变每日配额。',
-      okText: '重置',
-      cancelText: '取消',
-      onOk: async () => {
-        try {
-          const res = await userAdmin('reset_usage', { user_id: p.id })
-          message.success(res.message || '已重置')
-          await refresh()
-        } catch (e) {
-          message.error(e?.message || '操作失败')
-        }
-      },
-    })
-  }
-
   const changeRole = (role) => {
     modal.confirm({
       title: role === 'admin' ? '设为管理员？' : '降为普通用户？',
@@ -474,28 +454,25 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
           {/* 快捷管理动作 */}
           <Card size="small" title="自由管理该账号">
             <Space wrap size={[8, 8]}>
-              <Button size="small" type="primary" icon={<EditOutlined />} onClick={openEdit}>
-                编辑资料 / 配额 / 状态
+              <Button size="small" type="primary" icon={<EditOutlined />} onClick={openEdit} disabled={locked}>
+                编辑资料 / 状态
               </Button>
-              <Button size="small" icon={<ThunderboltOutlined />} onClick={openCompute}>
+              <Button size="small" icon={<ThunderboltOutlined />} onClick={openCompute} disabled={locked}>
                 调整算力
               </Button>
               {p.role !== 'author' && (
-                <Button size="small" icon={<CalendarOutlined />} onClick={openRenew}>
+                <Button size="small" icon={<CalendarOutlined />} onClick={openRenew} disabled={locked}>
                   续费
                 </Button>
               )}
-              <Button size="small" icon={<KeyOutlined />} onClick={() => { pwdForm.resetFields(); setPwdOpen(true) }}>
+              <Button size="small" icon={<KeyOutlined />} onClick={() => { pwdForm.resetFields(); setPwdOpen(true) }} disabled={locked}>
                 重置密码
-              </Button>
-              <Button size="small" onClick={resetUsage}>
-                重置当日用量
               </Button>
               <Button
                 size="small"
                 icon={<RobotOutlined />}
                 onClick={openAgent}
-                disabled={p.role === 'author'}
+                disabled={locked}
               >
                 代理模型
               </Button>
@@ -506,12 +483,13 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
                 cancelText="取消"
                 okButtonProps={{ danger: true }}
                 onConfirm={() => revokeDevices(true)}
+                disabled={locked}
               >
-                <Button size="small" danger icon={<StopOutlined />} loading={acting === 'revoke-on'}>
+                <Button size="small" danger icon={<StopOutlined />} loading={acting === 'revoke-on'} disabled={locked}>
                   吊销全部设备
                 </Button>
               </Popconfirm>
-              <Button size="small" icon={<SafetyCertificateOutlined />} loading={acting === 'revoke-off'} onClick={() => revokeDevices(false)}>
+              <Button size="small" icon={<SafetyCertificateOutlined />} loading={acting === 'revoke-off'} onClick={() => revokeDevices(false)} disabled={locked}>
                 恢复设备
               </Button>
               {isAuthor && p.role === 'admin' && (
@@ -551,7 +529,6 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
               <Card size="small"><Statistic title="算力余额" value={Number(p.compute_balance || 0)} /></Card>
             </Col>
             <Col xs={12} sm={6}>
-              <Card size="small"><Statistic title="今日已用 / 配额" value={fmtSeconds(p.used_seconds_today)} suffix={`/ ${fmtSeconds(p.quota_seconds_per_day)}`} valueStyle={{ fontSize: 16 }} /></Card>
             </Col>
             <Col xs={12} sm={6}>
               <Card size="small"><Statistic title="服务到期" value={p.role === 'author' ? '不限' : fmtDay(p.plan_expire_at)} suffix={expireDays !== null && p.role !== 'author' ? (expireDays <= 0 ? `已过期 ${-expireDays} 天` : `剩 ${expireDays} 天`) : ''} valueStyle={{ fontSize: 16, color: expireDays !== null && expireDays <= 0 ? '#cf1322' : undefined }} /></Card>
@@ -588,16 +565,13 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
           </Card>
 
           {/* 套餐 / 算力 / 在保 */}
-          <Card size="small" title="套餐 · 配额 · 算力 · 在保">
+          <Card size="small" title="套餐 · 算力 · 在保">
             <Descriptions size="small" column={2} bordered>
               <Descriptions.Item label="套餐开始">{fmtDate(p.plan_started_at)}</Descriptions.Item>
               <Descriptions.Item label="套餐到期">
                 {p.role === 'author' ? '不限' : `${fmtDate(p.plan_expire_at)}${expireDays !== null ? (expireDays <= 0 ? `（已过期 ${-expireDays} 天）` : `（剩 ${expireDays} 天）`) : ''}`}
               </Descriptions.Item>
               <Descriptions.Item label="最近支付">{p.plan_last_paid_cents != null ? `¥${(Number(p.plan_last_paid_cents) / 100).toFixed(2)}` : '—'}</Descriptions.Item>
-              <Descriptions.Item label="每日配额">{fmtSeconds(p.quota_seconds_per_day)}（{n(p.quota_seconds_per_day)} 秒）</Descriptions.Item>
-              <Descriptions.Item label="今日已用">{fmtSeconds(p.used_seconds_today)}（{n(p.used_seconds_today)} 秒）</Descriptions.Item>
-              <Descriptions.Item label="用量统计日">{p.quota_date || '—'}</Descriptions.Item>
               <Descriptions.Item label="算力余额">{n(p.compute_balance)}</Descriptions.Item>
               <Descriptions.Item label="累计赠送 / 累计消耗">{n(p.compute_granted)} / {n(p.compute_used)}</Descriptions.Item>
               <Descriptions.Item label="售后到期">
@@ -701,14 +675,9 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
               <Input placeholder="选填" />
             </Form.Item>
           </Space>
-          <Space style={{ display: 'flex' }} size={16}>
-            <Form.Item name="quota_hours" label="每日配额（小时，0=不限）" style={{ flex: 1 }}>
-              <InputNumber min={0} max={24} step={0.5} style={{ width: '100%' }} />
-            </Form.Item>
-            <Form.Item name="plan_expire" label="服务到期时间" style={{ flex: 1.2 }}>
-              <DatePicker showTime style={{ width: '100%' }} format="YYYY-MM-DD HH:mm" />
-            </Form.Item>
-          </Space>
+          <Form.Item name="plan_expire" label="服务到期时间">
+            <DatePicker showTime style={{ width: '100%' }} format="YYYY-MM-DD HH:mm" />
+          </Form.Item>
           <Space style={{ display: 'flex' }} size={24}>
             <Form.Item name="active" label="启用状态" valuePropName="checked">
               <Switch checkedChildren="启用" unCheckedChildren="停用" />

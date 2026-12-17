@@ -48,26 +48,30 @@ export default function Credits() {
   const [rates, setRates] = useState([])
   const [orders, setOrders] = useState([])
   const [usage, setUsage] = useState(null)
+  const [actionCosts, setActionCosts] = useState({})
 
   const [editCfg, setEditCfg] = useState(false)
   const [editProduct, setEditProduct] = useState(null)
   const [editRate, setEditRate] = useState(null)
+  const [editAction, setEditAction] = useState(false)
   const [saving, setSaving] = useState(false)
   const [uploadingQr, setUploadingQr] = useState(false)
   const [cfgForm] = Form.useForm()
   const [prodForm] = Form.useForm()
   const [rateForm] = Form.useForm()
+  const [actionForm] = Form.useForm()
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [c, p, r, o, u] = await Promise.all([
+      const [c, p, r, o, u, a] = await Promise.all([
         supabase.rpc('ym_pay_settings_get'),
         supabase.from('ym_compute_products').select('*').order('sort'),
         supabase.from('ym_compute_rates').select('*').order('model_name'),
         supabase.from('ym_orders').select('*').order('created_at', { ascending: false }).limit(50),
         supabase.rpc('ym_usage_summary', { p_days: 7 }),
+        supabase.rpc('ym_action_costs_get'),
       ])
       if (c.error) throw c.error
       setCfg(c.data || {})
@@ -75,6 +79,7 @@ export default function Credits() {
       setRates(r.data || [])
       setOrders(o.data || [])
       setUsage(u.error ? null : u.data)
+      setActionCosts(a.error ? {} : (a.data || {}))
     } catch (e) {
       setError(e?.message || String(e))
     } finally {
@@ -177,6 +182,31 @@ export default function Credits() {
       if (e) throw e
       message.success('已保存')
       setEditRate(null)
+      load()
+    } catch (e) {
+      message.error(e?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveActionCosts = async () => {
+    const v = await actionForm.validateFields()
+    setSaving(true)
+    try {
+      for (const [action, cost] of Object.entries({
+        agent_update: v.agent_update,
+        settings_ai_chat: v.settings_ai_chat,
+        memory_learn: v.memory_learn,
+      })) {
+        const { error: e } = await supabase.rpc('ym_action_cost_set', {
+          p_action: action,
+          p_cost: Number(cost || 0),
+        })
+        if (e) throw e
+      }
+      message.success('已保存，客户端下次心跳后生效')
+      setEditAction(false)
       load()
     } catch (e) {
       message.error(e?.message || '保存失败')
@@ -513,6 +543,38 @@ export default function Credits() {
           <Table rowKey="model_name" size="small" columns={rateColumns} dataSource={rates} pagination={false} loading={loading} />
         </Card>
 
+        <Card
+          title="附加动作扣费"
+          style={{ marginBottom: 16 }}
+          extra={
+            <Button
+              size="small"
+              type="primary"
+              icon={<SaveOutlined />}
+              disabled={!isStaff}
+              onClick={() => {
+                actionForm.setFieldsValue({
+                  agent_update: actionCosts.agent_update ?? 4000,
+                  settings_ai_chat: actionCosts.settings_ai_chat ?? 1,
+                  memory_learn: actionCosts.memory_learn ?? 1,
+                })
+                setEditAction(true)
+              }}
+            >
+              修改扣费
+            </Button>
+          }
+        >
+          <Paragraph type="secondary" style={{ marginBottom: 8 }}>
+            这些金额会随心跳下发到所有客户端。调整一次智能体按「智能体调整」扣一次，默认 4000。
+          </Paragraph>
+          <Descriptions size="small" column={3} bordered>
+            <Descriptions.Item label="智能体调整">{actionCosts.agent_update ?? '—'} {unit}/次</Descriptions.Item>
+            <Descriptions.Item label="设置页AI对话">{actionCosts.settings_ai_chat ?? '—'} {unit}/次</Descriptions.Item>
+            <Descriptions.Item label="记忆沉淀经验">{actionCosts.memory_learn ?? '—'} {unit}/次</Descriptions.Item>
+          </Descriptions>
+        </Card>
+
         <Card title="最近订单">{usage && <Text type="secondary">平台 7 天用量已统计</Text>}
           <Table rowKey="id" size="small" columns={orderColumns} dataSource={orders} pagination={{ pageSize: 10 }} loading={loading} scroll={{ x: 900 }} />
         </Card>
@@ -633,15 +695,42 @@ export default function Credits() {
               </Form.Item>
             </Space>
             <Space size={16} style={{ display: 'flex' }}>
-              <Form.Item name="fast_jitter" label="极速浮动" style={{ flex: 1 }}>
-                <InputNumber min={0} style={{ width: '100%' }} />
+              <Form.Item name="fast_jitter" label="极速浮动（0~1000）" style={{ flex: 1 }}>
+                <InputNumber min={0} max={1000} style={{ width: '100%' }} />
               </Form.Item>
-              <Form.Item name="deep_jitter" label="深思浮动" style={{ flex: 1 }}>
-                <InputNumber min={0} style={{ width: '100%' }} />
+              <Form.Item name="deep_jitter" label="深思浮动（0~1000）" style={{ flex: 1 }}>
+                <InputNumber min={0} max={1000} style={{ width: '100%' }} />
               </Form.Item>
             </Space>
             <Form.Item name="note" label="备注">
               <Input />
+            </Form.Item>
+          </Form>
+        </Modal>
+
+        <Modal
+          open={editAction}
+          title="修改附加动作扣费"
+          onCancel={() => setEditAction(false)}
+          onOk={saveActionCosts}
+          confirmLoading={saving}
+          okText="保存"
+          cancelText="取消"
+          width={560}
+          forceRender
+        >
+          <Paragraph type="secondary" style={{ marginTop: 12 }}>
+            保存后客户端下一次心跳就会收到新金额；不需要重装程序。
+          </Paragraph>
+          <Form form={actionForm} layout="vertical">
+            <Form.Item name="agent_update" label={`调整一次智能体（${unit}/次）`}>
+              <InputNumber min={0} max={100000} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="settings_ai_chat" label={`设置页AI对话（${unit}/次）`}>
+              <InputNumber min={0} max={100000} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="memory_learn" label={`记忆沉淀经验（${unit}/次）`}>
+              <InputNumber min={0} max={100000} style={{ width: '100%' }} />
             </Form.Item>
           </Form>
         </Modal>

@@ -99,12 +99,6 @@ export default function AccountBadge({ dark = false }) {
           </Space>
         </Tooltip>
       )}
-      <Tooltip title="按在线时长计算的今日配额">
-        <Space size={4}>
-          <ThunderboltOutlined />
-          <span>{formatQuota(row)}</span>
-        </Space>
-      </Tooltip>
       {error && (
         <Tooltip title={`状态读取失败：${error}`}>
           <Tag color="warning">状态未知</Tag>
