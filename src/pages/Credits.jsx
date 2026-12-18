@@ -50,7 +50,7 @@ export default function Credits() {
   const [orders, setOrders] = useState([])
   const [usage, setUsage] = useState(null)
   const [actionCosts, setActionCosts] = useState({})
-  const [versionGate, setVersionGate] = useState({ enabled: false, min_version: '1.0.7', update_url: '', update_notice: '' })
+  const [versionGate, setVersionGate] = useState({ enabled: false, min_version: '1.0.8', update_url: '', update_notice: '' })
 
   const [editCfg, setEditCfg] = useState(false)
   const [editProduct, setEditProduct] = useState(null)
