@@ -40,6 +40,7 @@ export default function Credits() {
   const { message } = App.useApp()
   const [role, setRole] = useState(null)
   const isStaff = role === 'author' || role === 'admin'
+  const isAuthor = role === 'author'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -49,6 +50,7 @@ export default function Credits() {
   const [orders, setOrders] = useState([])
   const [usage, setUsage] = useState(null)
   const [actionCosts, setActionCosts] = useState({})
+  const [versionGate, setVersionGate] = useState({ enabled: false, min_version: '1.0.7', update_url: '', update_notice: '' })
 
   const [editCfg, setEditCfg] = useState(false)
   const [editProduct, setEditProduct] = useState(null)
@@ -65,13 +67,14 @@ export default function Credits() {
     setLoading(true)
     setError('')
     try {
-      const [c, p, r, o, u, a] = await Promise.all([
+      const [c, p, r, o, u, a, vg] = await Promise.all([
         supabase.rpc('ym_pay_settings_get'),
         supabase.from('ym_compute_products').select('*').order('sort'),
         supabase.from('ym_compute_rates').select('*').order('model_name'),
         supabase.from('ym_orders').select('*').order('created_at', { ascending: false }).limit(50),
         supabase.rpc('ym_usage_summary', { p_days: 7 }),
         supabase.rpc('ym_action_costs_get'),
+        supabase.rpc('ym_version_gate_get'),
       ])
       if (c.error) throw c.error
       setCfg(c.data || {})
@@ -80,6 +83,7 @@ export default function Credits() {
       setOrders(o.data || [])
       setUsage(u.error ? null : u.data)
       setActionCosts(a.error ? {} : (a.data || {}))
+      if (!vg.error && vg.data) setVersionGate(vg.data)
     } catch (e) {
       setError(e?.message || String(e))
     } finally {
@@ -207,6 +211,25 @@ export default function Credits() {
       }
       message.success('已保存，客户端下次心跳后生效')
       setEditAction(false)
+      load()
+    } catch (e) {
+      message.error(e?.message || '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveVersionGate = async (enabled) => {
+    setSaving(true)
+    try {
+      const { error: e } = await supabase.rpc('ym_version_gate_set', {
+        p_enabled: enabled,
+        p_min_version: versionGate.min_version,
+        p_update_url: versionGate.update_url || null,
+        p_update_notice: versionGate.update_notice || null,
+      })
+      if (e) throw e
+      message.success(enabled ? '已开启版本管控：旧版本将无法使用' : '已关闭版本管控')
       load()
     } catch (e) {
       message.error(e?.message || '保存失败')
@@ -573,6 +596,92 @@ export default function Credits() {
             <Descriptions.Item label="设置页AI对话">{actionCosts.settings_ai_chat ?? '—'} {unit}/次</Descriptions.Item>
             <Descriptions.Item label="记忆沉淀经验">{actionCosts.memory_learn ?? '—'} {unit}/次</Descriptions.Item>
           </Descriptions>
+        </Card>
+
+        <Card
+          title="版本管控（强制升级）"
+          style={{ marginBottom: 16 }}
+          extra={
+            <Space>
+              <Tag color={versionGate.enabled ? 'red' : 'default'}>
+                {versionGate.enabled ? '已开启' : '已关闭'}
+              </Tag>
+              {isAuthor ? (
+                <Space>
+                  {versionGate.enabled ? (
+                    <Button size="small" icon={<SaveOutlined />} loading={saving} onClick={() => void saveVersionGate(true)}>
+                      保存配置
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="small"
+                    danger={versionGate.enabled}
+                    type={versionGate.enabled ? 'default' : 'primary'}
+                    loading={saving}
+                    onClick={() => void saveVersionGate(!versionGate.enabled)}
+                  >
+                    {versionGate.enabled ? '一键关闭（撤销）' : '开启版本管控'}
+                  </Button>
+                </Space>
+              ) : null}
+            </Space>
+          }
+        >
+          <Alert
+            type="warning"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="开启后，低于「最低版本」的客户端将无法使用程序，只能看到更新提示。务必先确认最低版本与更新地址无误再开启。"
+          />
+          <Space direction="vertical" style={{ width: '100%' }} size={12}>
+            <div>
+              <Text type="secondary">最低版本</Text>
+              <div>
+                {isAuthor ? (
+                  <Input
+                    style={{ maxWidth: 220 }}
+                    value={versionGate.min_version}
+                    placeholder="1.0.7"
+                    onChange={(e) => setVersionGate((v) => ({ ...v, min_version: e.target.value }))}
+                  />
+                ) : (
+                  <Text code>{versionGate.min_version}</Text>
+                )}
+              </div>
+            </div>
+            <div>
+              <Text type="secondary">更新下载地址（留空则只显示联系客服）</Text>
+              <div>
+                {isAuthor ? (
+                  <Input
+                    style={{ maxWidth: 480 }}
+                    value={versionGate.update_url}
+                    placeholder="https://…/最新版安装包.exe"
+                    onChange={(e) => setVersionGate((v) => ({ ...v, update_url: e.target.value }))}
+                  />
+                ) : (
+                  <Text code>{versionGate.update_url || '未设置'}</Text>
+                )}
+              </div>
+            </div>
+            <div>
+              <Text type="secondary">更新说明（展示给旧版用户）</Text>
+              <div>
+                {isAuthor ? (
+                  <Input.TextArea
+                    rows={2}
+                    style={{ maxWidth: 480 }}
+                    value={versionGate.update_notice}
+                    placeholder="请卸载旧版后安装最新版，账号和算力不会丢失。"
+                    onChange={(e) => setVersionGate((v) => ({ ...v, update_notice: e.target.value }))}
+                  />
+                ) : (
+                  <Paragraph type="secondary">{versionGate.update_notice || '未设置'}</Paragraph>
+                )}
+              </div>
+            </div>
+          </Space>
+          {!isAuthor ? <Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>仅作者可修改版本管控；管理员可查看。</Paragraph> : null}
         </Card>
 
         <Card title="最近订单">{usage && <Text type="secondary">平台 7 天用量已统计</Text>}
