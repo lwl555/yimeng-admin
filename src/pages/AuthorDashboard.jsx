@@ -725,6 +725,10 @@ export default function AuthorDashboard() {
           message="开通后，该邮箱即可在客户后台用邮箱验证码登录"
           description="客户首次登录时会自动创建账号资料，无需作者手动设置密码。"
         />
+        <div style={{ marginBottom: 18, fontSize: 12, color: '#8c8c8c', lineHeight: 1.7 }}>
+          小提示：若客户需要在桌面程序里用账号密码登录，请填 11 位手机号（例如 13800138000）作为账号。
+          填真实邮箱（如 xxx@qq.com）开通的账号只能在网页后台登录，桌面程序不认这种账号。
+        </div>
         <Form form={addForm} layout="vertical" preserve={false}>
           <Form.Item
             name="email"
