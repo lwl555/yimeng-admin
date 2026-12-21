@@ -18,6 +18,18 @@ export function isAuthorEmail(email) {
 }
 
 /**
+ * 后台统一保护：作者账号是最高权限，任何管理员都不能操作。
+ * 同时兼容行数据里只有 role、只有 email 或只有账号名的情况。
+ */
+export function isAuthorAccount(row) {
+  if (!row) return false
+  if (row.role === 'author') return true
+  const email = normalizeEmail(row.email || row.account || row.target_email || '')
+  if (email === AUTHOR_EMAIL) return true
+  return String(row.account || '') === AUTHOR_ACCOUNT
+}
+
+/**
  * 用户看到的账号 → Supabase Auth 的邮箱
  *
  * 顺序很重要：作者账号 18882632073 本身是 11 位手机号，
