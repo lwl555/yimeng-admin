@@ -29,6 +29,7 @@ import {
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
+import { isAuthorAccount } from '../lib/roles'
 import StaffHeader from '../components/StaffHeader'
 
 const { Text } = Typography
@@ -109,6 +110,11 @@ export default function ModelAdmin() {
   }, [])
 
   const bindAccount = async (userId, profileId) => {
+    const target = accounts.find((a) => a.id === userId)
+    if (isAuthorAccount(target)) {
+      message.error('作者账号受保护，管理员不能修改模型组')
+      return
+    }
     setBindingUid(userId)
     try {
       const { error: e } = await supabase.rpc('ym_bind_user_model_profile', {
@@ -597,21 +603,26 @@ export default function ModelAdmin() {
                         title: '指定模型组',
                         key: 'bind',
                         width: 260,
-                        render: (_, r) => (
-                          <Select
-                            style={{ width: 220 }}
-                            value={r.agent_model_fast || '__none__'}
-                            loading={bindingUid === r.id}
-                            disabled={!isStaff}
-                            onChange={(v) => bindAccount(r.id, v === '__none__' ? null : v)}
-                            options={[
-                              { value: '__none__', label: '使用全局兜底' },
-                              ...rows
-                                .filter((x) => x.active && x.api_key)
-                                .map((x) => ({ value: x.id, label: x.name })),
-                            ]}
-                          />
-                        ),
+                        render: (_, r) => {
+                          const locked = isAuthorAccount(r)
+                          return (
+                            <Tooltip title={locked ? '作者账号受保护，管理员不能修改模型组' : null}>
+                              <Select
+                                style={{ width: 220 }}
+                                value={r.agent_model_fast || '__none__'}
+                                loading={bindingUid === r.id}
+                                disabled={!isStaff || locked}
+                                onChange={(v) => bindAccount(r.id, v === '__none__' ? null : v)}
+                                options={[
+                                  { value: '__none__', label: '使用全局兜底' },
+                                  ...rows
+                                    .filter((x) => x.active && x.api_key)
+                                    .map((x) => ({ value: x.id, label: x.name })),
+                                ]}
+                              />
+                            </Tooltip>
+                          )
+                        },
                       },
                     ]}
                   />
