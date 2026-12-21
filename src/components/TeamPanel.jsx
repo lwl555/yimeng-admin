@@ -36,6 +36,7 @@ import {
   UserSwitchOutlined,
 } from '@ant-design/icons'
 import { ROLE_COLOR, ROLE_LABEL, fmtSeconds, userAdmin } from '../lib/adminApi'
+import { isAuthorAccount } from '../lib/roles'
 import { supabase } from '../lib/supabase'
 import UserDetailDrawer from './UserDetailDrawer'
 
@@ -203,7 +204,12 @@ export default function TeamPanel() {
     }
   }
 
-  const toggleActive = async (row) => {    try {
+  const toggleActive = async (row) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能停用')
+      return
+    }
+    try {
       const res = await userAdmin('set_active', { user_id: row.id, active: !row.active })
       message.success(res.message || '已更新')
       load()
@@ -219,6 +225,10 @@ export default function TeamPanel() {
   }
 
   const submitPwd = async () => {
+    if (isAuthorAccount(pwdTarget)) {
+      message.warning('作者账号受保护，管理员不能重置密码')
+      return
+    }
     const v = await pwdForm.validateFields()
     try {
       const res = await userAdmin('reset_password', {
@@ -256,6 +266,10 @@ export default function TeamPanel() {
   }
 
   const setRole = (row, role) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能改角色')
+      return
+    }
     modal.confirm({
       title: role === 'admin' ? '设为管理员？' : '降为普通用户？',
       content:
@@ -277,6 +291,10 @@ export default function TeamPanel() {
   }
 
   const removeUser = async (row) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能删除')
+      return
+    }
     try {
       const res = await userAdmin('delete', { user_id: row.id })
       message.success(res.message || '已删除')
@@ -394,7 +412,7 @@ export default function TeamPanel() {
       fixed: 'right',
       render: (_, row) => {
         const self = row.id === me?.profile?.id
-        const locked = row.role === 'author' || self
+        const locked = isAuthorAccount(row) || self
         return (
           <Space size={4} wrap>
             <Button size="small" type="primary" icon={<ProfileOutlined />} onClick={() => setDetailId(row.id)}>
