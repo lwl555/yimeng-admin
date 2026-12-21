@@ -37,7 +37,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { signOutEverywhere } from '../lib/signOut'
-import { AUTHOR_EMAIL, normalizeEmail } from '../lib/roles'
+import { AUTHOR_EMAIL, isAuthorAccount, normalizeEmail } from '../lib/roles'
 import { resolveStaffRole } from './AuthorLogin'
 import ModelServicePanel from '../components/ModelServicePanel'
 import TeamPanel from '../components/TeamPanel'
@@ -241,6 +241,10 @@ export default function AuthorDashboard() {
     .reduce((sum, item) => sum + Number(item.amount || 0), 0)
 
   const toggleCustomer = async (record, checked) => {
+    if (isAuthorAccount(record)) {
+      message.error('作者账号受保护，管理员不能停用')
+      return
+    }
     const { error } = await supabase
       .from('ym_customers')
       .update({ active: checked, updated_at: new Date().toISOString() })
@@ -301,6 +305,10 @@ export default function AuthorDashboard() {
   }
 
   const removeCustomer = async (record) => {
+    if (isAuthorAccount(record)) {
+      message.error('作者账号受保护，管理员不能移除')
+      return
+    }
     const { error } = await supabase.from('ym_customers').delete().eq('email', record.email)
     if (error) {
       message.error(error.message || '删除失败')
@@ -341,17 +349,25 @@ export default function AuthorDashboard() {
       title: '登录权限',
       dataIndex: 'active',
       key: 'active',
-      render: (value, record) => (
-        <Space>
-          <Switch
-            checked={value}
-            checkedChildren="启用"
-            unCheckedChildren="停用"
-            onChange={(checked) => toggleCustomer(record, checked)}
-          />
-          <Text type={value ? 'success' : 'danger'}>{value ? '可登录' : '已停用'}</Text>
-        </Space>
-      ),
+      render: (value, record) => {
+        const locked = isAuthorAccount(record)
+        return (
+          <Space>
+            <Switch
+              checked={value}
+              checkedChildren="启用"
+              unCheckedChildren="停用"
+              disabled={locked}
+              onChange={(checked) => toggleCustomer(record, checked)}
+            />
+            {locked ? (
+              <Tag color="gold">作者账号受保护</Tag>
+            ) : (
+              <Text type={value ? 'success' : 'danger'}>{value ? '可登录' : '已停用'}</Text>
+            )}
+          </Space>
+        )
+      },
     },
     {
       title: '备注',
@@ -369,19 +385,22 @@ export default function AuthorDashboard() {
       title: '操作',
       key: 'action',
       fixed: 'right',
-      render: (_, record) => (
-        <Popconfirm
-          title="确认移除该客户？"
-          description="移除后该邮箱将无法登录，历史数据保留。"
-          okText="确认移除"
-          cancelText="取消"
-          onConfirm={() => removeCustomer(record)}
-        >
-          <Button type="link" danger icon={<DeleteOutlined />} size="small">
-            移除
-          </Button>
-        </Popconfirm>
-      ),
+      render: (_, record) => {
+        if (isAuthorAccount(record)) return <Tag color="gold">作者账号受保护</Tag>
+        return (
+          <Popconfirm
+            title="确认移除该客户？"
+            description="移除后该邮箱将无法登录，历史数据保留。"
+            okText="确认移除"
+            cancelText="取消"
+            onConfirm={() => removeCustomer(record)}
+          >
+            <Button type="link" danger icon={<DeleteOutlined />} size="small">
+              移除
+            </Button>
+          </Popconfirm>
+        )
+      },
     },
   ]
 
