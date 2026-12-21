@@ -9,6 +9,7 @@ import {
   Input,
   Modal,
   Popconfirm,
+  Select,
   Space,
   Switch,
   Table,
@@ -34,8 +35,9 @@ const { Text } = Typography
 
 /**
  * 模型管理（作者 / 管理员都可操作）。
- * 上架 = ym_model_profiles.active = true，同时会同步进全局 model_config 并让客户端换新密钥；
- * 每次新增/修改/上下线/删除都由数据库触发器记入历史，可随时从历史版本恢复并上线/下线。
+ * 模型组支持 A/B/C 多组同时上线；账号可在「账号分组」里手动指定其中一组。
+ * scope=all 的组会同步进全局 model_config 作为兜底；scope=group 的组只给绑定账号使用。
+ * 每次新增/修改/上下线/删除都由数据库触发器记入历史。
  */
 export default function ModelAdmin() {
   const { message } = App.useApp()
@@ -52,6 +54,11 @@ export default function ModelAdmin() {
   const [histLoading, setHistLoading] = useState(false)
   const [histError, setHistError] = useState('')
   const [busyHist, setBusyHist] = useState(null)
+
+  const [accounts, setAccounts] = useState([])
+  const [accountsLoading, setAccountsLoading] = useState(false)
+  const [accountsError, setAccountsError] = useState('')
+  const [bindingUid, setBindingUid] = useState(null)
 
   const isStaff = role === 'author' || role === 'admin'
 
@@ -86,11 +93,44 @@ export default function ModelAdmin() {
     }
   }, [])
 
+  const loadAccounts = useCallback(async () => {
+    setAccountsLoading(true)
+    setAccountsError('')
+    try {
+      const { data, error: e } = await supabase.rpc('ym_staff_user_options')
+      if (e) throw e
+      setAccounts(Array.isArray(data) ? data : [])
+    } catch (e) {
+      setAccountsError(e?.message || String(e))
+      setAccounts([])
+    } finally {
+      setAccountsLoading(false)
+    }
+  }, [])
+
+  const bindAccount = async (userId, profileId) => {
+    setBindingUid(userId)
+    try {
+      const { error: e } = await supabase.rpc('ym_bind_user_model_profile', {
+        p_user_id: userId,
+        p_profile_id: profileId || null,
+      })
+      if (e) throw e
+      message.success(profileId ? '账号模型组已更新' : '已取消绑定，恢复全局兜底')
+      await loadAccounts()
+    } catch (e) {
+      message.error(e?.message || '绑定失败')
+    } finally {
+      setBindingUid(null)
+    }
+  }
+
   useEffect(() => {
     supabase.rpc('ym_role').then(({ data }) => setRole(data || 'user'))
     load()
     loadHistory()
-  }, [load, loadHistory])
+    loadAccounts()
+  }, [load, loadHistory, loadAccounts])
 
   const maskKey = (k) => {
     const s = String(k || '')
@@ -104,6 +144,9 @@ export default function ModelAdmin() {
     form.resetFields()
     form.setFieldsValue({
       active: false,
+      scope: 'group',
+      fallback: false,
+      fallback_priority: 100,
       base_url: 'https://open.bigmodel.cn/api/paas/v4',
     })
     setOpen(true)
@@ -119,6 +162,9 @@ export default function ModelAdmin() {
       text_model: row.text_model,
       note: row.note || '',
       active: !!row.active,
+      scope: row.scope || 'group',
+      fallback: !!row.fallback,
+      fallback_priority: row.fallback_priority ?? 100,
       api_key: '',
     })
     setOpen(true)
@@ -135,12 +181,16 @@ export default function ModelAdmin() {
         p_vision_model: v.vision_model || v.text_model || '',
         p_text_model: v.text_model || v.vision_model || '',
         p_note: v.note ?? '',
+        p_scope: v.scope || 'group',
+        p_fallback: !!v.fallback,
+        p_fallback_priority: Number(v.fallback_priority ?? 100),
+        p_allow_users: editing?.allow_users || [],
       }
       // 编辑时密钥留空 = 沿用原密钥；只有真填了新 Key 才覆盖
       if (v.api_key && String(v.api_key).trim()) payload.p_api_key = String(v.api_key).trim()
       // 只有状态真的变化才传 p_active；否则保持原状（避免编辑时误触发上线/下线）
       if (!editing || (!!v.active) !== (!!editing.active)) payload.p_active = !!v.active
-      const { data, error: e } = await supabase.rpc('ym_model_profile_upsert', payload)
+      const { data, error: e } = await supabase.rpc('ym_model_profile_upsert_v2', payload)
       if (e) throw e
       message.success(data?.message || (editing ? '模型已更新' : '模型已添加'))
       setOpen(false)
@@ -228,6 +278,14 @@ export default function ModelAdmin() {
       dataIndex: 'api_key',
       width: 170,
       render: (v) => <Text code>{maskKey(v)}</Text>,
+    },
+    {
+      title: '类型',
+      dataIndex: 'scope',
+      width: 100,
+      render: (v) => (
+        <Tag color={v === 'all' ? 'blue' : 'purple'}>{v === 'all' ? '全局兜底' : '账号分组'}</Tag>
+      ),
     },
     {
       title: '状态',
@@ -417,7 +475,7 @@ export default function ModelAdmin() {
       <StaffHeader
         isAuthor={role === 'author'}
         title="模型管理"
-        subtitle="作者 / 管理员：多套模型配置并存，随时上线、下线、回滚历史版本"
+        subtitle="作者 / 管理员：多组模型可同时上线，按账号指定模型组，随时回滚历史版本"
       />
       <div style={{ padding: 24 }}>
         {role !== null && !isStaff && (
@@ -482,6 +540,82 @@ export default function ModelAdmin() {
                     />
                   </Card>
                 </>
+              ),
+            },
+            {
+              key: 'accounts',
+              label: `账号分组（${accounts.length}）`,
+              children: (
+                <Card
+                  variant="borderless"
+                  title="给账号指定模型组"
+                  extra={
+                    <Button icon={<ReloadOutlined />} onClick={loadAccounts} loading={accountsLoading}>
+                      刷新
+                    </Button>
+                  }
+                >
+                  {accountsError && (
+                    <Alert type="error" showIcon style={{ marginBottom: 12 }} message="读取账号失败" description={accountsError} />
+                  )}
+                  <div style={{ color: '#8a94a6', fontSize: 12, marginBottom: 12 }}>
+                    一个账号一套密钥，快速/深度共用。选择「使用全局兜底」会取消该账号的分组绑定。
+                  </div>
+                  <Table
+                    rowKey="id"
+                    size="small"
+                    dataSource={accounts}
+                    loading={accountsLoading}
+                    pagination={{ pageSize: 20, showSizeChanger: false }}
+                    scroll={{ x: 900 }}
+                    columns={[
+                      {
+                        title: '账号',
+                        dataIndex: 'email',
+                        render: (v, r) => (
+                          <div>
+                            <div style={{ fontWeight: 600 }}>{r.nickname || '—'}</div>
+                            <div style={{ fontSize: 11, color: '#8a94a6' }}>{v || '—'}</div>
+                          </div>
+                        ),
+                      },
+                      {
+                        title: '状态',
+                        dataIndex: 'active',
+                        width: 90,
+                        render: (v) => (v ? <Tag color="green">正常</Tag> : <Tag color="red">已停用</Tag>),
+                      },
+                      {
+                        title: '当前模型组',
+                        dataIndex: 'agent_model_fast',
+                        render: (v) => {
+                          const hit = rows.find((r) => r.id === v)
+                          return hit ? <Tag color="purple">{hit.name}</Tag> : <span style={{ fontSize: 12 }}>全局兜底</span>
+                        },
+                      },
+                      {
+                        title: '指定模型组',
+                        key: 'bind',
+                        width: 260,
+                        render: (_, r) => (
+                          <Select
+                            style={{ width: 220 }}
+                            value={r.agent_model_fast || '__none__'}
+                            loading={bindingUid === r.id}
+                            disabled={!isStaff}
+                            onChange={(v) => bindAccount(r.id, v === '__none__' ? null : v)}
+                            options={[
+                              { value: '__none__', label: '使用全局兜底' },
+                              ...rows
+                                .filter((x) => x.active && x.api_key)
+                                .map((x) => ({ value: x.id, label: x.name })),
+                            ]}
+                          />
+                        ),
+                      },
+                    ]}
+                  />
+                </Card>
               ),
             },
             {
@@ -563,13 +697,26 @@ export default function ModelAdmin() {
               <Input.Password placeholder="sk-..." autoComplete="new-password" />
             </Form.Item>
             <Form.Item name="note" label="备注">
-              <Input placeholder="例如：作者自用 / 备用线路" />
+              <Input placeholder="例如：A组客户 / B组客户" />
             </Form.Item>
+            <Space style={{ display: 'flex' }} size={16}>
+              <Form.Item name="scope" label="归属范围" style={{ flex: 1 }}>
+                <Select
+                  options={[
+                    { value: 'group', label: '账号分组' },
+                    { value: 'all', label: '全局兜底' },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item name="fallback_priority" label="兜底优先级" style={{ width: 140 }}>
+                <Input type="number" />
+              </Form.Item>
+            </Space>
             <Form.Item
               name="active"
               label="上线到模型服务"
               valuePropName="checked"
-              extra="打开后会立即同步为全局模型配置；同一时间只会有一套配置处于上线状态"
+              extra="多组模型可以同时上线；账号分组只给绑定账号使用，全局兜底给未绑定账号使用"
             >
               <Switch checkedChildren="上线" unCheckedChildren="下线" />
             </Form.Item>
