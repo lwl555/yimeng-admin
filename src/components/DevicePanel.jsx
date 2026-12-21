@@ -19,6 +19,7 @@ import {
 } from 'antd'
 import { DisconnectOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
 import { ROLE_COLOR, ROLE_LABEL, modelAdmin, userAdmin } from '../lib/adminApi'
+import { isAuthorAccount } from '../lib/roles'
 
 const { Text } = Typography
 
@@ -85,6 +86,10 @@ export default function DevicePanel() {
   }, [devices, filter])
 
   const revokeLease = async (row) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能操作')
+      return
+    }
     try {
       const res = await modelAdmin('revoke_user', { user_id: row.user_id })
       message.success(res.message || '已吊销')
@@ -95,6 +100,10 @@ export default function DevicePanel() {
   }
 
   const disableAccount = async (row) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能操作')
+      return
+    }
     try {
       const res = await userAdmin('set_active', {
         user_id: row.user_id,
@@ -120,6 +129,7 @@ export default function DevicePanel() {
             <Tag color={ROLE_COLOR[row.role] || 'default'}>
               {ROLE_LABEL[row.role] || row.role}
             </Tag>
+            {isAuthorAccount(row) && <Tag color="gold">受保护</Tag>}
           </Space>
           {!row.account_active && <Tag color="red">账号已停用</Tag>}
         </Space>
@@ -176,36 +186,40 @@ export default function DevicePanel() {
       title: '操作',
       width: 200,
       fixed: 'right',
-      render: (_, row) => (
-        <Space size={4} wrap>
-          <Popconfirm
-            title="吊销该用户的密钥？"
-            description="下一次心跳就会失败，客户端立即停引擎"
-            okText="吊销"
-            okButtonProps={{ danger: true }}
-            cancelText="取消"
-            onConfirm={() => revokeLease(row)}
-            disabled={row.revoked}
-          >
-            <Button size="small" icon={<DisconnectOutlined />} disabled={row.revoked}>
-              吊销密钥
-            </Button>
-          </Popconfirm>
-          <Popconfirm
-            title="停用该账号？"
-            description="账号无法再登录，密钥同时作废"
-            okText="停用"
-            okButtonProps={{ danger: true }}
-            cancelText="取消"
-            onConfirm={() => disableAccount(row)}
-            disabled={!row.account_active}
-          >
-            <Button size="small" danger icon={<StopOutlined />} disabled={!row.account_active}>
-              封号
-            </Button>
-          </Popconfirm>
-        </Space>
-      ),
+      render: (_, row) => {
+        const protectedAuthor = isAuthorAccount(row)
+        if (protectedAuthor) return <Tag color="gold">作者账号受保护</Tag>
+        return (
+          <Space size={4} wrap>
+            <Popconfirm
+              title="吊销该用户的密钥？"
+              description="下一次心跳就会失败，客户端立即停引擎"
+              okText="吊销"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => revokeLease(row)}
+              disabled={row.revoked}
+            >
+              <Button size="small" icon={<DisconnectOutlined />} disabled={row.revoked}>
+                吊销密钥
+              </Button>
+            </Popconfirm>
+            <Popconfirm
+              title="停用该账号？"
+              description="账号无法再登录，密钥同时作废"
+              okText="停用"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => disableAccount(row)}
+              disabled={!row.account_active}
+            >
+              <Button size="small" danger icon={<StopOutlined />} disabled={!row.account_active}>
+                封号
+              </Button>
+            </Popconfirm>
+          </Space>
+        )
+      },
     },
   ]
 
