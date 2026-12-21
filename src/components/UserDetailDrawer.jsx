@@ -40,6 +40,7 @@ import {
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
 import { ROLE_COLOR, ROLE_LABEL, fmtSeconds, userAdmin } from '../lib/adminApi'
+import { isAuthorAccount } from '../lib/roles'
 
 const { Text, Paragraph } = Typography
 
@@ -105,7 +106,7 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
 
   const p = data?.profile || {}
   const self = p.id === myId
-  const locked = p.role === 'author' || self
+  const locked = isAuthorAccount(p) || self
   const expireDays = p.plan_expire_at ? Math.ceil((dayjs(p.plan_expire_at).valueOf() - Date.now()) / 86400000) : null
   const supportDays = p.support_until ? Math.ceil((dayjs(p.support_until).valueOf() - Date.now()) / 86400000) : null
 
