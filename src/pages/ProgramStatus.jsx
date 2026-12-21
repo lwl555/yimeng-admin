@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { supabase } from '../lib/supabase'
+import { isAuthorAccount } from '../lib/roles'
 import StaffHeader from '../components/StaffHeader'
 
 /** 程序运行状态：普通用户看自己的客户端；作者/管理员看全网 */
@@ -50,6 +51,10 @@ export default function ProgramStatus({ staff = false }) {
   }, [load])
 
   const setRevoke = async (row, revoke) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能操作')
+      return
+    }
     try {
       const { data, error: rpcError } = await supabase.rpc('ym_staff_revoke_device', {
         p_device_id: row.device_id,
@@ -238,10 +243,13 @@ export default function ProgramStatus({ staff = false }) {
           {
             title: '限制',
             key: 'action',
-            width: 96,
+            width: 120,
             fixed: 'right',
-            render: (_, r) =>
-              r.revoked ? (
+            render: (_, r) => {
+              if (isAuthorAccount(r)) {
+                return <Tag color="gold">作者账号受保护</Tag>
+              }
+              return r.revoked ? (
                 <Popconfirm
                   title="恢复该设备授权？"
                   description="客户端下次心跳后即可继续使用。"
@@ -266,7 +274,8 @@ export default function ProgramStatus({ staff = false }) {
                     吊销
                   </Button>
                 </Popconfirm>
-              ),
+              )
+            },
           },
         ]
       : []),
