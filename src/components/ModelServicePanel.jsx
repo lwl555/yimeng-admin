@@ -226,24 +226,11 @@ export default function ModelServicePanel() {
     }
   }
 
-  /** 回滚到历史配置：p_enabled 控制回滚后是上线还是下线 */
-  const rollback = async (h, enabled) => {
-    setRolling(`h-${h.id}-${enabled}`)
-    try {
-      const { data, error: e } = await supabase.rpc('ym_model_config_rollback', {
-        p_history_id: h.id,
-        p_enabled: enabled,
-      })
-      if (e) throw e
-      message.success(data?.message || '已回滚')
-      await loadConfig()
-      await loadLeases()
-      await loadHistory()
-    } catch (e) {
-      message.error('回滚失败：' + (e?.message || e))
-    } finally {
-      setRolling(null)
-    }
+  /** 回滚到历史配置：p_enabled 控制回滚后是上线还是下线。
+   *  2026-12-22：ym_model_config_rollback 会把全网 model_leases 批量置 revoked=true
+   *  （设备授权被误吊销，全客户端异常），改为只提示、不再调用。 */
+  const rollback = async () => {
+    message.warning('旧版回滚会吊销全部设备授权，已停用。请到「模型管理」页切换/恢复模型组。')
   }
 
   /** 用新填的 Key 直接打一次模型接口，避免「保存成功但客户端跑不起来」 */
@@ -425,44 +412,15 @@ export default function ModelServicePanel() {
       title: '回滚',
       key: 'rollback',
       width: 190,
-      render: (_, r) => (
-        <Space size={4} wrap>
-          <Popconfirm
-            title={`回滚到 v${r.config_version} 并上线？`}
-            description="会覆盖当前接口/模型/密钥等参数，所有客户端约 1 分钟内自动换新。"
-            okText="回滚并上线"
-            cancelText="取消"
-            onConfirm={() => rollback(r, true)}
-            disabled={!isStaff || !r.has_key}
-          >
-            <Button
-              size="small"
-              type="primary"
-              ghost
-              icon={<HistoryOutlined />}
-              loading={rolling === `h-${r.id}-true`}
-              disabled={!isStaff || !r.has_key}
-            >
-              恢复上线
-            </Button>
-          </Popconfirm>
-          <Popconfirm
-            title={`回滚到 v${r.config_version} 并下线？`}
-            description="回滚参数后把模型服务置于关闭状态。"
-            okText="回滚并下线"
-            cancelText="取消"
-            onConfirm={() => rollback(r, false)}
-            disabled={!isStaff}
-          >
-            <Button
-              size="small"
-              loading={rolling === `h-${r.id}-false`}
-              disabled={!isStaff}
-            >
-              下线
-            </Button>
-          </Popconfirm>
-        </Space>
+      render: () => (
+        <Button
+          size="small"
+          disabled
+          icon={<HistoryOutlined />}
+          title="旧版回滚会吊销全部设备授权（2026-12-22 事故），已停用；请到「模型管理」页切换/恢复模型组"
+        >
+          回滚已停用
+        </Button>
       ),
     },
   ]
