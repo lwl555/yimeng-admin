@@ -17,9 +17,10 @@ import {
   Tooltip,
   Typography,
 } from 'antd'
-import { DisconnectOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
+import { DisconnectOutlined, ReloadOutlined, SafetyCertificateOutlined, StopOutlined } from '@ant-design/icons'
 import { ROLE_COLOR, ROLE_LABEL, modelAdmin, userAdmin } from '../lib/adminApi'
 import { isAuthorAccount } from '../lib/roles'
+import { supabase } from '../lib/supabase'
 
 const { Text } = Typography
 
@@ -96,6 +97,25 @@ export default function DevicePanel() {
       load(true)
     } catch (e) {
       message.error(e.message || '吊销失败')
+    }
+  }
+
+  // 恢复该用户全部设备授权（租约 revoked=true 的行）；下一次心跳（≤30 秒）自动恢复
+  const restoreLease = async (row) => {
+    if (isAuthorAccount(row)) {
+      message.warning('作者账号受保护，管理员不能操作')
+      return
+    }
+    try {
+      const { data, error: e } = await supabase.rpc('ym_staff_revoke_user_devices', {
+        p_user: row.user_id,
+        p_revoke: false,
+      })
+      if (e) throw e
+      message.success(data?.message || '已恢复')
+      load(true)
+    } catch (e) {
+      message.error(e.message || '恢复失败')
     }
   }
 
@@ -191,19 +211,32 @@ export default function DevicePanel() {
         if (protectedAuthor) return <Tag color="gold">作者账号受保护</Tag>
         return (
           <Space size={4} wrap>
-            <Popconfirm
-              title="吊销该用户的密钥？"
-              description="下一次心跳就会失败，客户端立即停引擎"
-              okText="吊销"
-              okButtonProps={{ danger: true }}
-              cancelText="取消"
-              onConfirm={() => revokeLease(row)}
-              disabled={row.revoked}
-            >
-              <Button size="small" icon={<DisconnectOutlined />} disabled={row.revoked}>
-                吊销密钥
-              </Button>
-            </Popconfirm>
+            {row.revoked ? (
+              <Popconfirm
+                title="恢复该用户的设备授权？"
+                description="恢复后下一次心跳（≤30 秒）自动恢复正常使用"
+                okText="恢复"
+                cancelText="取消"
+                onConfirm={() => restoreLease(row)}
+              >
+                <Button size="small" icon={<SafetyCertificateOutlined />}>
+                  恢复授权
+                </Button>
+              </Popconfirm>
+            ) : (
+              <Popconfirm
+                title="吊销该用户的密钥？"
+                description="下一次心跳就会失败，客户端立即停引擎"
+                okText="吊销"
+                okButtonProps={{ danger: true }}
+                cancelText="取消"
+                onConfirm={() => revokeLease(row)}
+              >
+                <Button size="small" icon={<DisconnectOutlined />}>
+                  吊销密钥
+                </Button>
+              </Popconfirm>
+            )}
             <Popconfirm
               title="停用该账号？"
               description="账号无法再登录，密钥同时作废"
