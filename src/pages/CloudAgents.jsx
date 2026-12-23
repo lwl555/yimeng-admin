@@ -4,15 +4,11 @@ import { supabase } from '../lib/supabase'
 
 const { Text } = Typography
 
-const MODEL_OPTIONS = [
-  { value: 'doubao-seed-2-0-lite-260428', label: '豆包 Lite（快，默认）' },
-  { value: 'doubao-seed-2-0-pro-260428', label: '豆包 Pro（需在方舟开通）' }
-]
-
 export default function CloudAgents() {
   const [agents, setAgents] = useState([])
   const [tasks, setTasks] = useState([])
   const [users, setUsers] = useState([])
+  const [profiles, setProfiles] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -23,6 +19,36 @@ export default function CloudAgents() {
       return
     }
     setUsers(data || [])
+  }
+
+  const loadProfiles = async () => {
+    const { data, error: e } = await supabase.rpc('ym_staff_model_profiles')
+    if (e) {
+      setError(e.message)
+      return
+    }
+    setProfiles(Array.isArray(data) ? data : [])
+  }
+
+  const activeProfiles = profiles.filter((p) => p && p.active && String(p.api_key || '').trim())
+  const profileOptions = [
+    { value: '', label: '全局默认（未绑定模型组）' },
+    ...activeProfiles.map((p) => ({
+      value: p.id,
+      label: `${p.name || '未命名'}（${p.vision_model || p.text_model || '模型'}）`
+    }))
+  ]
+
+  const boundProfileId = (row) => {
+    const raw = String(row?.fast || row?.deep || '').trim()
+    if (!raw) return ''
+    const hit =
+      profiles.find((p) => p && p.id === raw) ||
+      profiles.find(
+        (p) => p && ((p.vision_model || '').trim() === raw || (p.text_model || '').trim() === raw)
+      )
+    if (!hit || !hit.active || !String(hit.api_key || '').trim()) return ''
+    return hit.id
   }
 
   useEffect(() => {
@@ -38,7 +64,7 @@ export default function CloudAgents() {
       if (a.error || t.error) setError(a.error?.message || t.error?.message || '读取失败')
       setAgents(a.data || [])
       setTasks(t.data || [])
-      await loadUsers()
+      await Promise.all([loadUsers(), loadProfiles()])
       if (!cancelled) setLoading(false)
     }
     void load()
@@ -47,20 +73,25 @@ export default function CloudAgents() {
     }
   }, [])
 
-  const saveModel = async (row, which, value) => {
-    const fast = which === 'fast' ? value : row.fast
-    const deep = which === 'deep' ? value : row.deep
-    const { error: e } = await supabase.rpc('ym_set_agent_models', {
-      p_user: row.id,
-      p_fast: fast,
-      p_deep: deep
+  const saveModel = async (row, profileId) => {
+    const { data: r, error: e } = await supabase.rpc('ym_bind_user_model_profile', {
+      p_user_id: row.id,
+      p_profile_id: profileId || null
     })
     if (e) {
       message.error(e.message)
       return
     }
-    message.success('已保存，客户端下次启动生效')
-    setUsers((prev) => prev.map((u) => (u.id === row.id ? { ...u, fast, deep } : u)))
+    const result = Array.isArray(r) ? r[0] : r
+    if (result && result.ok === false) {
+      message.error(result.message || '保存失败')
+      return
+    }
+    message.success(
+      result?.message ||
+        (profileId ? '模型组已绑定，客户端下次取密钥生效' : '已取消绑定，使用全局默认模型')
+    )
+    await loadUsers()
   }
 
   const agentCols = [
@@ -105,29 +136,16 @@ export default function CloudAgents() {
       )
     },
     {
-      title: '快速模式模型',
+      title: '绑定模型组',
       dataIndex: 'fast',
-      render: (v, row) => (
+      width: 320,
+      render: (_, row) => (
         <Select
           size="small"
-          style={{ width: 240 }}
-          value={v}
-          options={MODEL_OPTIONS}
-          onChange={(val) => void saveModel(row, 'fast', val)}
-          disabled={row.role === 'author'}
-        />
-      )
-    },
-    {
-      title: '深度模式模型',
-      dataIndex: 'deep',
-      render: (v, row) => (
-        <Select
-          size="small"
-          style={{ width: 240 }}
-          value={v}
-          options={MODEL_OPTIONS}
-          onChange={(val) => void saveModel(row, 'deep', val)}
+          style={{ width: 300 }}
+          value={boundProfileId(row)}
+          options={profileOptions}
+          onChange={(val) => void saveModel(row, val)}
           disabled={row.role === 'author'}
         />
       )
@@ -139,7 +157,7 @@ export default function CloudAgents() {
       <Space direction="vertical" size={4} style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>云端智能体</h2>
         <Text type="secondary">
-          智能体和任务按账号隔离；模型由你或管理员分配，客户端不开放模型选择。
+          智能体和任务按账号隔离；模型由「模型管理」里的模型组决定，账号绑定某个已上线的模型组后立即生效，未绑定使用全局默认模型。
         </Text>
         {error && <Text type="danger">{error}</Text>}
       </Space>
