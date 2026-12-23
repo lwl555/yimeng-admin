@@ -37,7 +37,7 @@ const { Text } = Typography
 /**
  * 模型管理（作者 / 管理员都可操作）。
  * 模型组支持 A/B/C 多组同时上线；账号可在「账号分组」里手动指定其中一组。
- * scope=all 的组会同步进全局 model_config 作为兜底；scope=group 的组只给绑定账号使用。
+ * scope=all 的组会同步进全局 model_config 作为兜底；scope=selected 的组只给绑定/授权账号使用。
  * 每次新增/修改/上下线/删除都由数据库触发器记入历史。
  */
 export default function ModelAdmin() {
@@ -150,7 +150,7 @@ export default function ModelAdmin() {
     form.resetFields()
     form.setFieldsValue({
       active: false,
-      scope: 'group',
+      scope: 'selected',
       fallback: false,
       fallback_priority: 100,
       base_url: 'https://open.bigmodel.cn/api/paas/v4',
@@ -168,7 +168,7 @@ export default function ModelAdmin() {
       text_model: row.text_model,
       note: row.note || '',
       active: !!row.active,
-      scope: row.scope || 'group',
+      scope: row.scope === 'group' ? 'selected' : row.scope || 'selected',
       fallback: !!row.fallback,
       fallback_priority: row.fallback_priority ?? 100,
       api_key: '',
@@ -187,7 +187,7 @@ export default function ModelAdmin() {
         p_vision_model: v.vision_model || v.text_model || '',
         p_text_model: v.text_model || v.vision_model || '',
         p_note: v.note ?? '',
-        p_scope: v.scope || 'group',
+        p_scope: v.scope || 'selected',
         p_fallback: !!v.fallback,
         p_fallback_priority: Number(v.fallback_priority ?? 100),
         p_allow_users: editing?.allow_users || [],
@@ -536,7 +536,9 @@ export default function ModelAdmin() {
                             <Descriptions.Item label="创建时间">
                               {r.created_at ? dayjs(r.created_at).format('YYYY-MM-DD HH:mm') : '—'}
                             </Descriptions.Item>
-                            <Descriptions.Item label="归属范围">{r.scope || '全局'}</Descriptions.Item>
+                            <Descriptions.Item label="归属范围">
+                              {r.scope === 'all' ? '全局兜底' : r.scope === 'self' ? '仅创建者本人' : '账号分组'}
+                            </Descriptions.Item>
                             <Descriptions.Item label="备用模型">
                               {r.fallback ? `是（优先级 ${r.fallback_priority ?? '-'}）` : '否'}
                             </Descriptions.Item>
@@ -714,8 +716,9 @@ export default function ModelAdmin() {
               <Form.Item name="scope" label="归属范围" style={{ flex: 1 }}>
                 <Select
                   options={[
-                    { value: 'group', label: '账号分组' },
+                    { value: 'selected', label: '账号分组（仅绑定/授权账号）' },
                     { value: 'all', label: '全局兜底' },
+                    { value: 'self', label: '仅创建者本人' },
                   ]}
                 />
               </Form.Item>
