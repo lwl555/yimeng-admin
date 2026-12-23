@@ -16,6 +16,7 @@ import {
   Modal,
   Popconfirm,
   Row,
+  Select,
   Space,
   Statistic,
   Switch,
@@ -61,6 +62,7 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
   const [pwdOpen, setPwdOpen] = useState(false)
   const [supportOpen, setSupportOpen] = useState(false)
   const [agentOpen, setAgentOpen] = useState(false)
+  const [profiles, setProfiles] = useState([])
   const [saving, setSaving] = useState(false)
 
   const [editForm] = Form.useForm()
@@ -90,14 +92,24 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
     }
   }, [userId])
 
+  const loadProfiles = useCallback(async () => {
+    try {
+      const { data: ps, error: pe } = await supabase.rpc('ym_staff_model_profiles')
+      if (!pe) setProfiles(Array.isArray(ps) ? ps : [])
+    } catch {
+      // 读取模型组失败不影响账号详情其它操作
+    }
+  }, [])
+
   useEffect(() => {
     if (open && userId) {
       load()
+      loadProfiles()
     } else if (!open) {
       setData(null)
       setError('')
     }
-  }, [open, userId, load])
+  }, [open, userId, load, loadProfiles])
 
   const refresh = async () => {
     await load()
@@ -255,13 +267,37 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
     }
   }
 
-  // ── 代理模型 ──
+  // ── 绑定模型组（快速/深度共用一套模型组密钥） ──
+  const boundProfile = (profile) => {
+    const raw = String(profile?.agent_model_fast || profile?.agent_model_deep || '').trim()
+    if (!raw) return null
+    return (
+      profiles.find((x) => x && x.id === raw) ||
+      profiles.find(
+        (x) => x && ((x.vision_model || '').trim() === raw || (x.text_model || '').trim() === raw)
+      ) ||
+      null
+    )
+  }
+
+  const boundProfileId = (profile) => {
+    const hit = boundProfile(profile)
+    return hit && hit.active && String(hit.api_key || '').trim() ? hit.id : ''
+  }
+
+  const profileOptions = [
+    { value: '', label: '全局默认（未绑定模型组）' },
+    ...profiles
+      .filter((x) => x && x.active && String(x.api_key || '').trim())
+      .map((x) => ({
+        value: x.id,
+        label: `${x.name || '未命名'}（${x.vision_model || x.text_model || '模型'}）`,
+      })),
+  ]
+
   const openAgent = () => {
     agentForm.resetFields()
-    agentForm.setFieldsValue({
-      fast: p.agent_model_fast || 'doubao-seed-2-0-lite-260428',
-      deep: p.agent_model_deep || 'doubao-seed-2-0-lite-260428',
-    })
+    agentForm.setFieldsValue({ profile_id: boundProfileId(p) })
     setAgentOpen(true)
   }
 
@@ -269,13 +305,14 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
     const v = await agentForm.validateFields()
     setSaving(true)
     try {
-      const { error: e } = await supabase.rpc('ym_set_agent_models', {
-        p_user: p.id,
-        p_fast: v.fast,
-        p_deep: v.deep,
+      const { data: r, error: e } = await supabase.rpc('ym_bind_user_model_profile', {
+        p_user_id: p.id,
+        p_profile_id: v.profile_id || null,
       })
       if (e) throw e
-      message.success('已保存')
+      const row = Array.isArray(r) ? r[0] : r
+      if (row?.ok === false) throw new Error(row?.message || '保存失败')
+      message.success(row?.message || '已保存')
       setAgentOpen(false)
       await refresh()
     } catch (e) {
@@ -475,7 +512,7 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
                 onClick={openAgent}
                 disabled={locked}
               >
-                代理模型
+                模型组
               </Button>
               <Popconfirm
                 title="吊销该账号全部设备密钥？"
@@ -579,7 +616,16 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
                 {p.support_until ? `${fmtDay(p.support_until)}${supportDays !== null ? (supportDays <= 0 ? `（已过期 ${-supportDays} 天）` : `（剩 ${supportDays} 天）`) : ''}` : '—'}
               </Descriptions.Item>
               <Descriptions.Item label="服务器在保">{fmtDay(p.server_until)}</Descriptions.Item>
-              <Descriptions.Item label="代理模型（极速/深思）">{(p.agent_model_fast || '—') + ' / ' + (p.agent_model_deep || '—')}</Descriptions.Item>
+              <Descriptions.Item label="绑定模型组">
+                {(() => {
+                  const hit = boundProfile(p)
+                  if (!hit) {
+                    const raw = String(p.agent_model_fast || p.agent_model_deep || '').trim()
+                    return raw || '全局默认'
+                  }
+                  return `${hit.name || '未命名'}${hit.active ? '' : '（未上线）'}`
+                })()}
+              </Descriptions.Item>
               <Descriptions.Item label="VIP 等级 / 到期">{(p.vip_level || '—') + ' / ' + fmtDay(p.vip_expire_at)}</Descriptions.Item>
             </Descriptions>
           </Card>
@@ -772,10 +818,10 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
         </Form>
       </Modal>
 
-      {/* 代理模型 */}
+      {/* 绑定模型组 */}
       <Modal
         open={agentOpen}
-        title={`代理模型 · ${data?.account || ''}`}
+        title={`绑定模型组 · ${data?.account || ''}`}
         onCancel={() => setAgentOpen(false)}
         onOk={submitAgent}
         confirmLoading={saving}
@@ -784,11 +830,12 @@ export default function UserDetailDrawer({ open, userId, me, onClose, onChanged 
         destroyOnClose
       >
         <Form form={agentForm} layout="vertical">
-          <Form.Item name="fast" label="极速模式模型" rules={[{ required: true, pattern: /^doubao-[a-z0-9.\-]+$/, message: '需为 doubao- 开头的模型名' }]}>
-            <Input placeholder="doubao-seed-2-0-lite-260428" />
-          </Form.Item>
-          <Form.Item name="deep" label="深思模式模型" rules={[{ required: true, pattern: /^doubao-[a-z0-9.\-]+$/, message: '需为 doubao- 开头的模型名' }]}>
-            <Input placeholder="doubao-seed-2-0-lite-260428" />
+          <Form.Item
+            name="profile_id"
+            label="模型组"
+            extra="绑定后该账号的快速/深度模式共用这套模型组；留空使用全局默认模型，客户端下次取密钥生效"
+          >
+            <Select options={profileOptions} placeholder="选择模型组" allowClear />
           </Form.Item>
         </Form>
       </Modal>
